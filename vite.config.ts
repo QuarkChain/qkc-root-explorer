@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue()],
     define: {
-      __EXPLORER_CONFIG__: JSON.stringify({ name: displayName, shards }),
+      __EXPLORER_CONFIG__: JSON.stringify({ network, name: displayName, shards }),
     },
     server: {
       proxy,

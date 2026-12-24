@@ -6,9 +6,13 @@ interface ShardConfig {
   sortOrder: number
 }
 
-interface ExplorerConfig {
+interface NetworkConfig {
   name: string
   shards: ShardConfig[]
+}
+
+interface ExplorerConfig extends NetworkConfig {
+  network: 'testnet' | 'mainnet'
 }
 
 declare const __EXPLORER_CONFIG__: ExplorerConfig
@@ -78,7 +82,7 @@ function parseShards(value: unknown): ShardConfig[] {
     .sort((first, second) => first.sortOrder - second.sortOrder)
 }
 
-export function parseConfig(value: unknown): ExplorerConfig & { rootRpcUpstream: string } {
+export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: string } {
   const { name, shards, rootRpcUpstream } = asObject(value)
   if (typeof name !== 'string' || typeof rootRpcUpstream !== 'string') {
     throw new Error('The network name and RPC upstream must be strings')

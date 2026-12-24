@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useRequest } from '../composables/request.ts'
 import { decodeChainId, rootRpc } from '../lib/root-rpc.ts'
 import { integer, timestamp } from '../lib/format.ts'
 import { getConfig } from '../config.ts'
+import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
+import SearchBox from '../components/SearchBox.vue'
 
-const route = useRoute()
+const { selector } = defineProps<{ selector: string }>()
+const previous = useRouter().options.history.state.back
+const previousList = typeof previous === 'string' && /^\/blocks(?:[?#]|$)/.test(previous) ? previous : null
 const config = getConfig()
 
 const { data: block, loading, error, reload } = useRequest(
-  (signal) => rootRpc.block(String(route.params.selector), signal),
-  () => route.params.selector,
+  (signal) => rootRpc.block(selector, signal),
 )
+const { data: latest } = useRequest((signal) => rootRpc.latest(signal))
+const height = computed(() => BigInt(block.value?.number ?? 0))
+const hasNext = computed(() => latest.value !== null && height.value < BigInt(latest.value.number))
 
 const fields = computed(() => block.value ? [
   ['Version', integer(block.value.version)],
@@ -23,7 +29,7 @@ const fields = computed(() => block.value ? [
   ['Total difficulty', integer(block.value.totalDifficulty)],
   ['Size (SSZ)', `${integer(block.value.size)} bytes`],
   ['Shard header hash', block.value.shardHeaderHash],
-  ['Nonce', integer(block.value.nonce)],
+  ['Nonce', block.value.nonce],
   ['Mix hash', block.value.mixHash],
   ['Extra data', block.value.extraData],
   ['Tracking data', block.value.trackingData],
@@ -43,15 +49,11 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
 </script>
 
 <template>
-  <div class="page-title">
-    <div>
-      <RouterLink to="/blocks" class="breadcrumb">Root blocks / Block details</RouterLink>
-      <h1>Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
-      <p>A root block and its included shard block headers.</p>
-    </div>
-    <button class="button" :disabled="loading" @click="reload">Refresh</button>
-  </div>
+  <a v-if="previousList" :href="previousList" class="breadcrumb" @click.exact.prevent="$router.back()">← Root blocks</a>
+  <RouterLink v-else to="/blocks" class="breadcrumb">← Root blocks</RouterLink>
+  <h1 class="page-title">Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
 
+  <SearchBox />
   <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root block not found" @retry="reload">
     <template v-if="block">
       <section class="panel detail-panel">
@@ -60,24 +62,45 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
           <span class="tag">ROOT CHAIN</span>
         </div>
         <dl class="details">
-          <div><dt>Block height</dt><dd class="height-navigation"><strong>{{ integer(block.number) }}</strong><RouterLink v-if="BigInt(block.number) > 0n" class="button small" :to="`/block/${block.parentHash}`">Parent block</RouterLink></dd></div>
+          <div>
+            <dt>Block height</dt>
+            <dd class="block-height">
+              <RouterLink
+                v-if="height > 0n"
+                class="block-step"
+                :to="`/block/${height - 1n}`"
+                aria-label="Previous block"
+                title="Previous block"
+              ><Icon name="left" /></RouterLink>
+              <span v-else class="block-step" aria-hidden="true"><Icon name="left" /></span>
+              <strong>{{ integer(block.number) }}</strong>
+              <RouterLink
+                v-if="hasNext"
+                class="block-step"
+                :to="`/block/${height + 1n}`"
+                aria-label="Next block"
+                title="Next block"
+              ><Icon name="right" /></RouterLink>
+              <span v-else class="block-step" aria-hidden="true"><Icon name="right" /></span>
+            </dd>
+          </div>
           <div><dt>Block hash</dt><dd class="mono">{{ block.hash }}</dd></div>
-          <div><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="BigInt(block.number) > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
+          <div><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
           <div><dt>Timestamp</dt><dd>{{ timestamp(block.timestamp) }} <span class="muted">({{ integer(block.timestamp) }})</span></dd></div>
-          <div><dt>Shard block headers</dt><dd><a href="#shard-headers">{{ shards.length }} included</a></dd></div>
+          <div><dt>Shard block headers</dt><dd>{{ shards.length }}</dd></div>
           <div v-for="[label, value] in fields" :key="label"><dt>{{ label }}</dt><dd :class="{ mono: value?.startsWith('0x') }">{{ value }}</dd></div>
         </dl>
       </section>
 
-      <section id="shard-headers" class="section-block">
+      <section class="section-block">
         <div class="section-heading">
-          <div><p class="eyebrow">INCLUDED IN THIS ROOT BLOCK</p><h2>Shard block headers <span class="count-badge">{{ shards.length }}</span></h2></div>
+          <h2>Shard block headers <span class="count-badge">{{ shards.length }}</span></h2>
         </div>
         <div class="panel">
           <div v-if="!shards.length" class="request-state">This root block contains no shard block headers.</div>
           <div v-else class="table-scroll">
             <table>
-              <caption class="sr-only">Included shard block headers</caption>
+              <caption class="sr-only">Shard block headers</caption>
               <thead>
                 <tr>
                   <th scope="col">Shard</th>

@@ -3,11 +3,11 @@ import { getConfig } from '../config.ts'
 import { useRequest } from '../composables/request.ts'
 import { integer, timestamp } from '../lib/format.ts'
 import { rootRpc } from '../lib/root-rpc.ts'
-import SearchBox from '../components/SearchBox.vue'
+import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
 import BlockTable from '../components/BlockTable.vue'
 
-const { name, shards } = getConfig()
+const { shards } = getConfig()
 const explorerHost = (url: string) => new URL(url).host
 
 const { data, loading, error, reload } = useRequest(async (signal) => {
@@ -18,41 +18,33 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
 </script>
 
 <template>
-  <section class="hero">
-    <div class="hero-copy">
-      <p class="eyebrow">{{ name }}</p>
-      <h1>Root chain overview</h1>
-      <p class="hero-description">Explore root blocks and discover every shard in the QuarkChain network.</p>
-    </div>
-    <div class="hero-search"><SearchBox /><p>Root Chain search <span>·</span> Looking for transactions or accounts? Open a shard explorer below.</p></div>
-  </section>
+  <h1 class="page-title">Root Chain</h1>
 
   <section class="stats-grid" aria-label="Network overview">
     <div class="stat">
-      <span class="stat-label">Latest root block</span>
-      <strong v-if="data?.latest"><RouterLink :to="`/block/${BigInt(data.latest.number)}`">{{ integer(data.latest.number) }}</RouterLink></strong>
+      <span class="stat-label"><Icon name="block" /> Latest root block</span>
+      <strong v-if="data?.latest">
+        <RouterLink :to="`/block/${BigInt(data.latest.number)}`">{{ integer(data.latest.number) }}</RouterLink>
+      </strong>
       <strong v-else>{{ loading ? '…' : '—' }}</strong>
-      <span class="stat-foot">{{ error ? 'RPC unavailable' : 'Root Chain' }}</span>
     </div>
     <div class="stat">
-      <span class="stat-label">Connected explorers</span>
-      <strong>{{ shards.length }} <small>shards</small></strong>
-      <span class="stat-foot">Independent EVM chains</span>
+      <span class="stat-label"><Icon name="shards" /> Configured shards</span>
+      <strong>{{ shards.length }}</strong>
     </div>
     <div class="stat">
-      <span class="stat-label">Latest block time</span>
-      <strong class="stat-time">{{ data?.latest ? timestamp(data.latest.timestamp).slice(11, 19) : loading ? '…' : '—' }} <small v-if="data?.latest">UTC</small></strong>
-      <span class="stat-foot">{{ data?.latest ? timestamp(data.latest.timestamp).slice(0, 10) : 'Waiting for root chain data' }}</span>
+      <span class="stat-label"><Icon name="clock" /> Latest block time</span>
+      <strong v-if="data?.latest" :title="timestamp(data.latest.timestamp)">
+        {{ timestamp(data.latest.timestamp).slice(11, 19) }} <small>UTC</small>
+      </strong>
+      <strong v-else>{{ loading ? '…' : '—' }}</strong>
     </div>
   </section>
 
   <section class="section-block">
     <div class="section-heading">
-      <div><p class="eyebrow">ROOT CHAIN</p><h2>Latest blocks</h2></div>
-      <div class="section-actions">
-        <button class="text-button" :disabled="loading" @click="reload">Refresh</button>
-        <RouterLink class="button" to="/blocks">View all blocks</RouterLink>
-      </div>
+      <h2>Latest blocks</h2>
+      <RouterLink to="/blocks">View all blocks →</RouterLink>
     </div>
     <div class="panel">
       <RequestState :loading="loading" :error="error" :empty="!data?.blocks.length" @retry="reload">
@@ -63,8 +55,8 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
 
   <section class="section-block" id="shards">
     <div class="section-heading">
-      <div><p class="eyebrow">EXPLORE THE NETWORK</p><h2>Shard explorers</h2></div>
-      <span class="muted section-note">Powered by Blockscout</span>
+      <h2>Shard explorers</h2>
+      <span class="muted">Blockscout</span>
     </div>
     <div class="shards-grid">
       <a
@@ -75,16 +67,12 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
         target="_blank"
         rel="noopener noreferrer"
       >
-        <div class="shard-card-top">
-          <span class="shard-symbol" aria-hidden="true">◇</span>
-          <span class="tag">EVM SHARD</span>
+        <Icon name="shards" class="shard-symbol" />
+        <div>
+          <h3>{{ shard.name }}</h3>
+          <p>Chain ID {{ shard.chainId }} · {{ explorerHost(shard.explorerUrl) }}</p>
         </div>
-        <h3>{{ shard.name }}</h3>
-        <p>Chain ID <span class="mono">{{ shard.chainId }}</span></p>
-        <div class="shard-card-bottom">
-          <span>Open Blockscout ↗</span>
-          <span class="muted">{{ explorerHost(shard.explorerUrl) }}</span>
-        </div>
+        <Icon class="external-arrow" name="external" />
       </a>
       <div v-if="!shards.length" class="panel request-state">No shard explorers are configured for this network.</div>
     </div>

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { RootBlock } from '../lib/root-rpc.ts'
 import { integer, shortHash, timestamp, age } from '../lib/format.ts'
+import Icon from './Icon.vue'
 
 defineProps<{ blocks: RootBlock[] }>()
 </script>
 
 <template>
   <div class="table-scroll">
-    <table>
+    <table class="block-table">
       <caption class="sr-only">Root chain blocks in descending height order</caption>
       <thead>
         <tr>
@@ -24,16 +25,21 @@ defineProps<{ blocks: RootBlock[] }>()
             <RouterLink
               :to="`/block/${BigInt(block.number)}`"
               class="block-number"
-            ><span class="block-icon" aria-hidden="true">◇</span>{{ integer(block.number) }}</RouterLink>
+            >
+              <Icon name="block" /> {{ integer(block.number) }}
+            </RouterLink>
           </td>
           <td class="mono">
             <RouterLink :to="`/block/${block.hash}`" :title="block.hash">{{ shortHash(block.hash) }}</RouterLink>
           </td>
-          <td>
+          <td class="block-age">
             <time :datetime="new Date(Number(BigInt(block.timestamp)) * 1000).toISOString()" :title="timestamp(block.timestamp)">{{ age(block.timestamp) }}</time>
           </td>
-          <td><span class="count-badge">{{ block.shardBlockHeaders.length }}</span></td>
-          <td class="muted numeric">{{ integer(block.size) }} bytes</td>
+          <td class="header-count numeric">
+            <span class="compact-label" aria-hidden="true">Shard headers</span>
+            {{ block.shardBlockHeaders.length }}
+          </td>
+          <td class="block-size muted numeric">{{ integer(block.size) }} bytes</td>
         </tr>
       </tbody>
     </table>

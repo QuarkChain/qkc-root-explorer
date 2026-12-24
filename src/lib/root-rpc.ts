@@ -46,7 +46,7 @@ export function blockSelector(input: string): string {
   const value = input.trim()
   if (isHash(value)) return value.toLowerCase()
   if (!DECIMAL_PATTERN.test(value) || value.length > 10 || BigInt(value) > MAX_ROOT_HEIGHT) {
-    throw new Error('Enter a root block number (0–4,294,967,295) or a 0x-prefixed 64-digit hash.')
+    throw new Error('Enter a block number like 123 or paste a block hash.')
   }
   return BigInt(value).toString()
 }

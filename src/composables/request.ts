@@ -1,37 +1,42 @@
-import { onScopeDispose, ref, shallowRef, watch, type WatchSource } from 'vue'
+import { onActivated, onScopeDispose, ref, shallowRef } from 'vue'
 
-export function useRequest<Data>(
-  fetcher: (signal: AbortSignal) => Promise<Data>,
-  source?: WatchSource<unknown>,
-) {
+const FRESH_MS = 10_000
+
+export function useRequest<Data>(fetcher: (signal: AbortSignal) => Promise<Data>) {
   const data = shallowRef<Data | null>(null)
   const loading = ref(true)
   const error = ref('')
   let controller: AbortController | undefined
+  let updatedAt = 0
 
   async function reload(): Promise<void> {
-    // A superseded request must never update the current view.
     controller?.abort()
+    loading.value = data.value === null
+    error.value = ''
+
     const current = new AbortController()
     controller = current
-
-    loading.value = true
-    error.value = ''
-    data.value = null
     try {
       const result = await fetcher(current.signal)
-      if (!current.signal.aborted) data.value = result
+      if (current.signal.aborted) return
+      data.value = result
+      updatedAt = Date.now()
     } catch (cause) {
       if (!current.signal.aborted) {
         error.value = cause instanceof Error ? cause.message : 'Request failed'
       }
     } finally {
-      if (!current.signal.aborted) loading.value = false
+      if (!current.signal.aborted) {
+        loading.value = false
+        controller = undefined
+      }
     }
   }
 
-  if (source) watch(source, reload, { immediate: true })
-  else void reload()
+  void reload()
+  onActivated(() => {
+    if (!controller && Date.now() - updatedAt >= FRESH_MS) void reload()
+  })
   onScopeDispose(() => controller?.abort())
 
   return { data, loading, error, reload }

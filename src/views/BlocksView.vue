@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import type { LocationQuery } from 'vue-router'
 import { useRequest } from '../composables/request.ts'
 import { integer } from '../lib/format.ts'
 import { MAX_ROOT_HEIGHT, rootRpc } from '../lib/root-rpc.ts'
 import BlockTable from '../components/BlockTable.vue'
 import RequestState from '../components/RequestState.vue'
+import SearchBox from '../components/SearchBox.vue'
 
-const route = useRoute()
+const { query } = defineProps<{ query: LocationQuery }>()
 const pageSize = 20n
+
 async function loadPage(signal: AbortSignal) {
-  const pageValue = route.query.page ?? '1'
-  const headValue = route.query.head
+  const pageValue = query.page ?? '1'
+  const headValue = query.head
   if (typeof pageValue !== 'string' || !/^[1-9]\d{0,9}$/.test(pageValue)) throw new Error('Invalid page number.')
   if (headValue !== undefined && (typeof headValue !== 'string' || !/^\d{1,10}$/.test(headValue) || BigInt(headValue) > MAX_ROOT_HEIGHT)) {
     throw new Error('Invalid pagination height.')
@@ -33,32 +35,25 @@ async function loadPage(signal: AbortSignal) {
   return { blocks, page, head, pages: (head + pageSize) / pageSize, from }
 }
 
-const { data, loading, error, reload } = useRequest(
-  loadPage,
-  () => [route.query.page, route.query.head],
-)
+const { data, loading, error, reload } = useRequest(loadPage)
 
 const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
 </script>
 
 <template>
   <div class="page-title">
-    <div>
-      <p class="eyebrow">ROOT CHAIN</p>
-      <h1>Root blocks</h1>
-      <p>Canonical root chain blocks, from newest to oldest.</p>
-    </div>
+    <h1>Root blocks</h1>
     <RouterLink
+      v-if="query.page !== undefined || query.head !== undefined"
       class="button"
       to="/blocks"
-      @click="route.query.page === undefined && route.query.head === undefined && reload()"
-    >Latest blocks</RouterLink>
+    >Back to latest blocks</RouterLink>
   </div>
 
+  <SearchBox />
   <div class="panel">
     <div class="panel-heading">
       <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root block history' }}</span>
-      <button class="text-button" :disabled="loading" @click="reload">Refresh</button>
     </div>
 
     <RequestState :loading="loading" :error="error" :empty="!data" @retry="reload">
