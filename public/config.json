@@ -1,0 +1,15 @@
+{
+  "defaultNetwork": "devnet",
+  "networks": [
+    {
+      "id": "devnet",
+      "name": "QKC Devnet",
+      "rootRpcUrl": "/rpc",
+      "rootExplorerUrl": "http://localhost:5173",
+      "shards": [
+        { "chainId": "110001", "name": "Shard 110001", "explorerUrl": "http://65.108.230.142:8101", "enabled": true, "sortOrder": 0 },
+        { "chainId": "110002", "name": "Shard 110002", "explorerUrl": "http://65.108.230.142:8102", "enabled": true, "sortOrder": 1 }
+      ]
+    }
+  ]
+}

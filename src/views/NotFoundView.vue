@@ -1,0 +1,1 @@
+<template><div class="request-state not-found"><p class="eyebrow">404</p><h1>Page not found</h1><p>This page does not exist.</p><RouterLink class="button" :to="{ path: '/', query: { network: $route.query.network } }">Back to overview</RouterLink></div></template>
