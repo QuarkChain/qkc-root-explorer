@@ -21,7 +21,7 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
   <h1 class="page-title">Root Chain</h1>
 
   <section class="stats-grid" aria-label="Network overview">
-    <div class="stat">
+    <div class="stat stat-primary">
       <span class="stat-label"><Icon name="block" /> Latest root block</span>
       <strong v-if="data?.latest">
         <RouterLink :to="`/block/${BigInt(data.latest.number)}`">{{ integer(data.latest.number) }}</RouterLink>

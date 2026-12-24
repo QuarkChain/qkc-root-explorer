@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRequest } from '../composables/request.ts'
 import { decodeChainId, rootRpc } from '../lib/root-rpc.ts'
-import { integer, timestamp } from '../lib/format.ts'
+import { integer, shortHash, timestamp } from '../lib/format.ts'
 import { getConfig } from '../config.ts'
 import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
@@ -22,19 +22,59 @@ const height = computed(() => BigInt(block.value?.number ?? 0))
 const hasNext = computed(() => latest.value !== null && height.value < BigInt(latest.value.number))
 
 const fields = computed(() => block.value ? [
-  ['Version', integer(block.value.version)],
-  ['Miner', block.value.miner],
-  ['Coinbase amount (raw)', integer(block.value.coinbaseAmount)],
-  ['Difficulty', integer(block.value.difficulty)],
-  ['Total difficulty', integer(block.value.totalDifficulty)],
-  ['Size (SSZ)', `${integer(block.value.size)} bytes`],
-  ['Shard header hash', block.value.shardHeaderHash],
-  ['Nonce', block.value.nonce],
-  ['Mix hash', block.value.mixHash],
-  ['Extra data', block.value.extraData],
-  ['Tracking data', block.value.trackingData],
-  ['Signature', block.value.signature],
+  { label: 'Version', value: integer(block.value.version) },
+  { label: 'Miner', value: block.value.miner, group: 'advanced' },
+  { label: 'Coinbase amount (raw)', value: integer(block.value.coinbaseAmount) },
+  { label: 'Difficulty', value: integer(block.value.difficulty) },
+  { label: 'Total difficulty', value: integer(block.value.totalDifficulty) },
+  { label: 'Size (SSZ)', value: `${integer(block.value.size)} bytes` },
+  { label: 'Shard header hash', value: block.value.shardHeaderHash, group: 'hash' },
+  { label: 'Nonce', value: block.value.nonce },
+  { label: 'Mix hash', value: block.value.mixHash, group: 'hash' },
+  { label: 'Extra data', value: block.value.extraData, group: 'advanced' },
+  { label: 'Tracking data', value: block.value.trackingData, group: 'advanced' },
+  { label: 'Signature', value: block.value.signature, group: 'advanced' },
 ] : [])
+
+const hashes = computed<{ label: string; value: string; to?: string; genesis?: boolean }[]>(() => block.value ? [
+  { label: 'Block hash', value: block.value.hash },
+  {
+    label: 'Parent hash',
+    value: block.value.parentHash,
+    to: height.value > 0n ? `/block/${block.value.parentHash}` : undefined,
+    genesis: height.value === 0n,
+  },
+  ...fields.value.filter(({ group }) => group === 'hash'),
+] : [])
+const advancedFields = computed(() => fields.value.filter(({ group }) => group === 'advanced'))
+const copyResult = ref<{ label: string; copied: boolean }>()
+
+async function copyHash(label: string, value: string) {
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(value)
+    } else {
+      // The explorer can also be served over plain HTTP on a LAN.
+      const focused = document.activeElement
+      const input = document.createElement('textarea')
+      input.value = value
+      input.readOnly = true
+      input.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none'
+      document.body.append(input)
+      try {
+        input.focus({ preventScroll: true })
+        input.select()
+        if (!document.execCommand('copy')) throw new Error('Copy failed')
+      } finally {
+        input.remove()
+        if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+      }
+    }
+    copyResult.value = { label, copied: true }
+  } catch {
+    copyResult.value = { label, copied: false }
+  }
+}
 
 const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
   const chainId = decodeChainId(header.extraData)
@@ -84,13 +124,51 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
               <span v-else class="block-step" aria-hidden="true"><Icon name="right" /></span>
             </dd>
           </div>
-          <div><dt>Block hash</dt><dd class="mono">{{ block.hash }}</dd></div>
-          <div><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
-          <div><dt>Timestamp</dt><dd>{{ timestamp(block.timestamp) }} <span class="muted">({{ integer(block.timestamp) }})</span></dd></div>
+          <div class="detail-desktop-row"><dt>Block hash</dt><dd class="mono">{{ block.hash }}</dd></div>
+          <div class="detail-desktop-row"><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
+          <div><dt>Timestamp</dt><dd>{{ timestamp(block.timestamp) }}</dd></div>
           <div><dt>Shard block headers</dt><dd>{{ shards.length }}</dd></div>
-          <div v-for="[label, value] in fields" :key="label"><dt>{{ label }}</dt><dd :class="{ mono: value?.startsWith('0x') }">{{ value }}</dd></div>
+          <div v-for="{ label, value, group } in fields" :key="label" :class="{ 'detail-desktop-row': group }">
+            <dt>{{ label }}</dt>
+            <dd :class="{ mono: value.startsWith('0x') }">{{ value }}</dd>
+          </div>
         </dl>
       </section>
+
+      <section class="panel detail-mobile-panel" aria-labelledby="block-hashes-heading">
+        <div class="panel-heading"><h2 id="block-hashes-heading">Hashes</h2></div>
+        <div v-for="{ label, value, to, genesis } in hashes" :key="label" class="detail-hash-row">
+          <details>
+            <summary class="detail-hash-summary">
+              <span class="detail-field-label">{{ label }}</span>
+              <span class="mono detail-hash-preview">{{ shortHash(value) }}</span>
+              <Icon name="down" />
+            </summary>
+            <p class="mono detail-hash-value">
+              <RouterLink v-if="to" :to="to">{{ value }}</RouterLink>
+              <template v-else>{{ value }}</template>
+              <span v-if="genesis" class="muted"> (Genesis)</span>
+            </p>
+          </details>
+          <button type="button" class="button detail-copy-button" :aria-label="`Copy ${label.toLowerCase()}`" @click="copyHash(label, value)">
+            {{ copyResult?.label === label && copyResult.copied ? 'Copied' : 'Copy' }}
+          </button>
+          <p v-if="copyResult?.label === label && !copyResult.copied" class="detail-copy-error" role="alert">
+            Expand to select and copy the value.
+          </p>
+        </div>
+        <span class="sr-only" role="status">{{ copyResult?.copied ? `${copyResult.label} copied.` : '' }}</span>
+      </section>
+
+      <details class="panel detail-mobile-panel detail-advanced">
+        <summary class="panel-heading">Advanced <Icon name="down" /></summary>
+        <dl class="detail-advanced-fields">
+          <div v-for="{ label, value } in advancedFields" :key="label">
+            <dt class="detail-field-label">{{ label }}</dt>
+            <dd class="mono">{{ value }}</dd>
+          </div>
+        </dl>
+      </details>
 
       <section class="section-block">
         <div class="section-heading">
@@ -121,8 +199,15 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
                       target="_blank"
                       rel="noopener noreferrer"
                       :aria-label="`Open shard block ${shard.hash} in Blockscout`"
-                    >{{ shard.hash }}</a>
-                    <template v-else>{{ shard.hash }}<small class="muted">No explorer mapping configured</small></template>
+                    >
+                      <span class="shard-hash-full">{{ shard.hash }}</span>
+                      <span class="shard-hash-short">{{ shortHash(shard.hash, 4) }}</span>
+                    </a>
+                    <template v-else>
+                      <span class="shard-hash-full">{{ shard.hash }}</span>
+                      <span class="shard-hash-short">{{ shortHash(shard.hash, 4) }}</span>
+                      <small class="muted">No explorer mapping configured</small>
+                    </template>
                   </td>
                 </tr>
               </tbody>

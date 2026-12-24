@@ -300,8 +300,8 @@ main {
   .mobile-header {
     display: flex;
     align-items: center;
-    padding: 8px 10px;
-    gap: 8px;
+    padding: 10px 18px;
+    gap: 12px;
     border-bottom: 1px solid var(--line);
     background: var(--surface);
   }
@@ -309,11 +309,23 @@ main {
   .icon-button {
     display: grid;
     place-items: center;
+    flex: none;
     width: 44px;
     height: 44px;
-    background: transparent;
-    border: 0;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg);
     color: var(--text);
+  }
+
+  .icon-button .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .icon-button:active {
+    background: var(--tint);
   }
 
   .mobile-brand {

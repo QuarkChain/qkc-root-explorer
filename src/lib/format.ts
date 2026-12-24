@@ -1,6 +1,7 @@
 export const integer = (value: string | bigint): string => BigInt(value).toLocaleString('en-US')
 
-export const shortHash = (value: string): string => `${value.slice(0, 10)}…${value.slice(-8)}`
+export const shortHash = (value: string, visibleDigits = 8): string =>
+  `${value.slice(0, 2 + visibleDigits)}…${value.slice(-visibleDigits)}`
 
 export function timestamp(value: string): string {
   const seconds = BigInt(value)

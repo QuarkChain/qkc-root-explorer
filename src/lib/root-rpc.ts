@@ -29,11 +29,18 @@ export interface RootBlock extends RootHeader {
   size: string
 }
 
+interface RpcRequest {
+  jsonrpc: '2.0'
+  id: number
+  method: string
+  params: [string]
+}
+
 export class RpcError extends Error {}
 
 const REQUEST_TIMEOUT_MS = 12_000
 const MAX_PAGE_SIZE = 20
-const PAGE_BATCH_SIZE = 4
+const PAGE_BATCH_SIZE = 10
 
 export const MAX_ROOT_HEIGHT = 0xffffffffn
 
@@ -128,6 +135,30 @@ export function parseBlock(value: unknown): RootBlock {
   }
 }
 
+function rpcResult(value: unknown, id: number): unknown {
+  const payload = asRecord(value)
+  if (payload.jsonrpc !== '2.0' || payload.id !== id) {
+    throw new RpcError('Unexpected Root RPC response ID or version')
+  }
+  if (payload.error) {
+    const error = asRecord(payload.error)
+    throw new RpcError(`Root RPC error ${String(error.code)}: ${String(error.message)}`)
+  }
+  if (!Object.hasOwn(payload, 'result')) throw new RpcError('Root RPC response has no result')
+  return payload.result
+}
+
+function parseRequestedBlock(value: unknown, selector: string): RootBlock | null {
+  if (value === null) return null
+
+  const block = parseBlock(value)
+  const matches = isHash(selector)
+    ? block.hash.toLowerCase() === selector
+    : BigInt(block.number).toString() === selector
+  if (!matches) throw new RpcError('Root RPC returned a different block than requested')
+  return block
+}
+
 export class RootRpc {
   private nextId = 0
   private readonly url: string
@@ -136,8 +167,16 @@ export class RootRpc {
     this.url = url
   }
 
-  private async call(method: string, selector: string, signal?: AbortSignal): Promise<unknown> {
-    const id = ++this.nextId
+  private request(method: string, selector: string): RpcRequest {
+    return { jsonrpc: '2.0', id: ++this.nextId, method, params: [selector] }
+  }
+
+  private blockRequest(selector: string): RpcRequest {
+    if (isHash(selector)) return this.request('root_getBlockByHash', selector)
+    return this.request('root_getBlockByNumber', `0x${BigInt(selector).toString(16)}`)
+  }
+
+  private async post(body: RpcRequest | RpcRequest[], signal?: AbortSignal): Promise<unknown> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
 
@@ -146,7 +185,7 @@ export class RootRpc {
       response = await fetch(this.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id, method, params: [selector] }),
+        body: JSON.stringify(body),
         signal: combinedSignal,
       })
     } catch (error) {
@@ -156,42 +195,46 @@ export class RootRpc {
 
     if (!response.ok) throw new RpcError(`Root RPC request failed (HTTP ${response.status})`)
 
-    let payload: Record<string, unknown>
     try {
-      payload = asRecord(await response.json())
-    } catch {
+      return await response.json()
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (timeout.aborted) throw new RpcError('Root RPC response timed out. Please try again.')
       throw new RpcError('Root RPC returned invalid JSON')
     }
-    if (payload.jsonrpc !== '2.0' || payload.id !== id) {
-      throw new RpcError('Unexpected Root RPC response ID or version')
+  }
+
+  private async call(request: RpcRequest, signal?: AbortSignal): Promise<unknown> {
+    return rpcResult(await this.post(request, signal), request.id)
+  }
+
+  private async batch(requests: RpcRequest[], signal?: AbortSignal): Promise<unknown[]> {
+    const payload = await this.post(requests, signal)
+    if (!Array.isArray(payload) || payload.length !== requests.length) {
+      throw new RpcError('Unexpected Root RPC batch response')
     }
-    if (payload.error) {
-      const error = asRecord(payload.error)
-      throw new RpcError(`Root RPC error ${String(error.code)}: ${String(error.message)}`)
-    }
-    if (!Object.hasOwn(payload, 'result')) throw new RpcError('Root RPC response has no result')
-    return payload.result
+
+    // Match by ID because a batch response can arrive in any order.
+    const replies = new Map(payload.map((entry: unknown) => {
+      const reply = asRecord(entry)
+      return [reply.id, reply]
+    }))
+    return requests.map(({ id }) => {
+      const reply = replies.get(id)
+      if (!reply) throw new RpcError('Missing Root RPC batch response ID')
+      return rpcResult(reply, id)
+    })
   }
 
   async latest(signal?: AbortSignal): Promise<RootHeader | null> {
-    const value = await this.call('root_getHeaderByNumber', 'latest', signal)
+    const value = await this.call(this.request('root_getHeaderByNumber', 'latest'), signal)
     return value === null ? null : parseHeader(value)
   }
 
   async block(input: string, signal?: AbortSignal): Promise<RootBlock | null> {
     const selector = blockSelector(input)
-    const byHash = isHash(selector)
-    const params = byHash ? selector : `0x${BigInt(selector).toString(16)}`
-    const method = byHash ? 'root_getBlockByHash' : 'root_getBlockByNumber'
-    const value = await this.call(method, params, signal)
-    if (value === null) return null
-
-    const block = parseBlock(value)
-    const matches = byHash
-      ? block.hash.toLowerCase() === selector
-      : BigInt(block.number).toString() === selector
-    if (!matches) throw new RpcError('Root RPC returned a different block than requested')
-    return block
+    const value = await this.call(this.blockRequest(selector), signal)
+    return parseRequestedBlock(value, selector)
   }
 
   async page(from: bigint, count: number, signal?: AbortSignal): Promise<RootBlock[]> {
@@ -202,12 +245,13 @@ export class RootRpc {
     const blocks: RootBlock[] = []
     const pageLength = Math.min(count, Number(from + 1n))
     for (let offset = 0; offset < pageLength; offset += PAGE_BATCH_SIZE) {
-      const heights = Array.from(
+      const selectors = Array.from(
         { length: Math.min(PAGE_BATCH_SIZE, pageLength - offset) },
-        (_, index) => from - BigInt(offset + index),
+        (_, index) => (from - BigInt(offset + index)).toString(),
       )
-      const results = await Promise.all(heights.map((height) => this.block(height.toString(), signal)))
-      for (const block of results) {
+      const results = await this.batch(selectors.map((selector) => this.blockRequest(selector)), signal)
+      for (const [index, selector] of selectors.entries()) {
+        const block = parseRequestedBlock(results[index], selector)
         if (!block) {
           throw new RpcError('A block in this page is unavailable. Refresh to query the current chain.')
         }
@@ -215,7 +259,7 @@ export class RootRpc {
       }
     }
 
-    // A reorg during these requests can return blocks from different branches.
+    // Check that the batch returned consecutive blocks from the same branch.
     const hasGap = blocks.some((block, index) => {
       const child = blocks[index - 1]
       return child !== undefined && child.parentHash.toLowerCase() !== block.hash.toLowerCase()

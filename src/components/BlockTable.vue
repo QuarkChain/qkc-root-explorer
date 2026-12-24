@@ -21,7 +21,7 @@ defineProps<{ blocks: RootBlock[] }>()
       </thead>
       <tbody>
         <tr v-for="block in blocks" :key="block.hash">
-          <td>
+          <td class="block-height-cell">
             <RouterLink
               :to="`/block/${BigInt(block.number)}`"
               class="block-number"
@@ -29,7 +29,7 @@ defineProps<{ blocks: RootBlock[] }>()
               <Icon name="block" /> {{ integer(block.number) }}
             </RouterLink>
           </td>
-          <td class="mono">
+          <td class="mono block-hash">
             <RouterLink :to="`/block/${block.hash}`" :title="block.hash">{{ shortHash(block.hash) }}</RouterLink>
           </td>
           <td class="block-age">

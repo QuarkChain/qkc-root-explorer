@@ -9,7 +9,7 @@ import RequestState from '../components/RequestState.vue'
 import SearchBox from '../components/SearchBox.vue'
 
 const { query } = defineProps<{ query: LocationQuery }>()
-const pageSize = 20n
+const pageSize = 10n
 
 async function loadPage(signal: AbortSignal) {
   const pageValue = query.page ?? '1'
@@ -50,8 +50,8 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
     >Back to latest blocks</RouterLink>
   </div>
 
-  <SearchBox />
-  <div class="panel">
+  <SearchBox class="blocks-search" />
+  <div class="panel blocks-panel">
     <div class="panel-heading">
       <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root block history' }}</span>
     </div>
@@ -61,7 +61,7 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
     </RequestState>
 
     <nav v-if="data" class="pagination" aria-label="Block pages">
-      <span class="muted">20 blocks per page</span>
+      <span class="muted page-size">{{ pageSize }} blocks per page</span>
       <div>
         <RouterLink v-if="data.page > 1n" class="button" :to="{ path: '/blocks', query: { ...pageQuery, page: (data.page - 1n).toString() } }">Previous</RouterLink>
         <span v-else class="button disabled" aria-disabled="true">Previous</span>
