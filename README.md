@@ -1,36 +1,31 @@
 # QuarkChain Root Explorer
 
-Root chain overview, block lookup by decimal number or 0x-prefixed hash, and configurable links to shard Blockscout explorers. Shard links open in a new tab. The sidebar shard list can be collapsed; Home opens the root chain overview. Light and dark themes are available at the bottom of the sidebar.
+A Vue 3 and TypeScript explorer for the QuarkChain root chain. Browse recent root blocks, look up a block by height or hash, and open included shard blocks in their Blockscout explorers.
 
-## Development
+## Development and builds
 
-Use Node.js 22.18 or later, run `npm install`, then `npm run dev`.
-Run `npm run build` to type-check and build, or `npm run preview` to preview the build.
+Use Node.js 22.18 or later.
+
+```sh
+npm ci
+cp .env.example .env
+npm run dev
+```
+
+The [environment template](.env.example) selects `testnet` by default. To switch to mainnet, set `EXPLORER_NETWORK=mainnet` in `.env`. Restart the dev server after changing it, or run `npm run build` to build the selected network into `dist/`. Use the same `.env` with `npm run preview` so the preview proxy matches the build.
 
 ## Configuration
 
-Edit `public/config.json` to configure networks and shard explorers:
+- [`config/testnet-config.json`](config/testnet-config.json) uses the existing devnet node.
+- [`config/mainnet-config.json`](config/mainnet-config.json) starts with a blank name and upstream and an empty shard list. It builds with those defaults.
 
-| Field | Description |
-| --- | --- |
-| `defaultNetwork` | Default network ID |
-| `networks[].id`, `name` | Network identifier and display name |
-| `rootRpcUrl` | Same-origin RPC proxy path, normally `/rpc` |
-| `rootExplorerUrl` | Public root explorer URL; set to the deployed site URL |
-| `shards[].chainId` | Unique decimal EVM chain ID used to map shard headers |
-| `shards[].shardId` | Optional shard identifier, independent of the EVM chain ID |
-| `shards[].name` | Sidebar display name |
-| `shards[].explorerUrl` | Blockscout base URL |
-| `shards[].enabled` | Optional boolean; defaults to true |
-| `shards[].sortOrder` | Optional nonnegative integer; defaults to array order |
+Each file contains the network display `name`, its `rootRpcUpstream` for Vite dev and preview, and the list of `shards`. A shard has a decimal `chainId` string, a `name`, and its Blockscout `explorerUrl`. Optional `enabled` and `sortOrder` fields control visibility and ordering.
 
-The existing shard addresses are initial configuration; replace them with your actual Blockscout deployments as needed.
+The browser calls `/rpc`. The build includes the selected network name and shard list. The upstream address stays on the server.
 
-The development and preview servers proxy `/rpc` to `http://65.108.230.142:18391/` by default. Set `ROOT_RPC_UPSTREAM` in `.env.local` to override it. The browser only calls the same-origin proxy.
+## Deployment
 
-## Production
-
-Serve `dist/` with SPA fallback and a server-side `/rpc` proxy. Vite's development proxy is not included in the static build. Example Nginx locations inside your site's server block:
+Serve `dist/` with an SPA fallback to `index.html`. Proxy `/rpc` to the upstream for the selected network. This example uses Nginx.
 
 ```nginx
 location / {
@@ -38,11 +33,9 @@ location / {
 }
 
 location = /rpc {
-    proxy_pass http://65.108.230.142:18391/;
+    proxy_pass http://root-node.example:18391/;
     proxy_set_header Host $proxy_host;
-    proxy_connect_timeout 5s;
-    proxy_read_timeout 15s;
 }
 ```
 
-Keep `config.json` uncached so network changes are picked up on reload. The overview loads the latest height, latest block time, and six recent blocks; Refresh updates these values.
+Files in [`public/`](public/) are served directly, including the favicon. Vue imports the logo and styles from [`src/assets/`](src/assets/).

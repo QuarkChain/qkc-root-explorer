@@ -1,14 +1,20 @@
 import { onScopeDispose, ref, shallowRef, watch, type WatchSource } from 'vue'
 
-export function useRequest<Data>(source: WatchSource<unknown>, fetcher: (signal: AbortSignal) => Promise<Data>) {
+export function useRequest<Data>(
+  fetcher: (signal: AbortSignal) => Promise<Data>,
+  source?: WatchSource<unknown>,
+) {
   const data = shallowRef<Data | null>(null)
   const loading = ref(true)
   const error = ref('')
   let controller: AbortController | undefined
-  async function reload() {
+
+  async function reload(): Promise<void> {
+    // A superseded request must never update the current view.
     controller?.abort()
     const current = new AbortController()
     controller = current
+
     loading.value = true
     error.value = ''
     data.value = null
@@ -16,12 +22,17 @@ export function useRequest<Data>(source: WatchSource<unknown>, fetcher: (signal:
       const result = await fetcher(current.signal)
       if (!current.signal.aborted) data.value = result
     } catch (cause) {
-      if (!current.signal.aborted) error.value = cause instanceof Error ? cause.message : 'Request failed'
+      if (!current.signal.aborted) {
+        error.value = cause instanceof Error ? cause.message : 'Request failed'
+      }
     } finally {
       if (!current.signal.aborted) loading.value = false
     }
   }
-  watch(source, reload, { immediate: true })
+
+  if (source) watch(source, reload, { immediate: true })
+  else void reload()
   onScopeDispose(() => controller?.abort())
+
   return { data, loading, error, reload }
 }

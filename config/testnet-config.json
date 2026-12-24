@@ -1,0 +1,16 @@
+{
+  "name": "QKC Devnet",
+  "rootRpcUpstream": "http://65.108.230.142:18391",
+  "shards": [
+    {
+      "chainId": "110001",
+      "name": "Shard 110001",
+      "explorerUrl": "http://65.108.230.142:8101"
+    },
+    {
+      "chainId": "110002",
+      "name": "Shard 110002",
+      "explorerUrl": "http://65.108.230.142:8102"
+    }
+  ]
+}
