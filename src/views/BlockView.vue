@@ -82,6 +82,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
     ...header,
     chainId,
     url: shard ? `${shard.explorerUrl}/block/${header.hash}` : null,
+    minerUrl: shard && header.miner ? `${shard.explorerUrl}/address/${header.miner}` : null,
   }
 }) ?? [])
 </script>
@@ -176,11 +177,21 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
           <div v-else class="table-scroll">
             <table class="shard-table">
               <caption class="sr-only">Shard block headers</caption>
+              <colgroup>
+                <col>
+                <col class="shard-hash-col">
+                <col span="2">
+                <col class="shard-miner-col">
+                <col class="shard-time-col">
+              </colgroup>
               <thead>
                 <tr>
                   <th scope="col">Chain ID</th>
-                  <th scope="col" class="numeric">Block</th>
                   <th scope="col">Block hash</th>
+                  <th scope="col">Height</th>
+                  <th scope="col">Difficulty</th>
+                  <th scope="col">Miner</th>
+                  <th scope="col">Timestamp</th>
                 </tr>
               </thead>
               <tbody>
@@ -189,10 +200,10 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
                     <template v-if="shard.chainId">{{ shard.chainId }}</template>
                     <span v-else class="muted">Unrecognized extraData</span>
                   </td>
-                  <td class="numeric">{{ integer(shard.number) }}</td>
                   <td class="mono hash-cell">
                     <component
                       :is="shard.url ? 'a' : 'span'"
+                      :title="shard.hash"
                       v-bind="shard.url ? {
                         href: shard.url,
                         target: '_blank',
@@ -200,12 +211,19 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
                         'aria-label': `Open shard block ${shard.hash} in Blockscout`,
                       } : {}"
                     >
-                      <span class="shard-hash-full">{{ shard.hash }}</span>
-                      <span class="shard-hash-short">{{ shortHash(shard.hash, 4) }}</span>
+                      {{ shortHash(shard.hash, 5) }}
                       <Icon v-if="shard.url" class="external-arrow" name="external" />
                     </component>
                     <small v-if="!shard.url" class="muted">No explorer mapping configured</small>
                   </td>
+                  <td>{{ integer(shard.number) }}</td>
+                  <td>{{ shard.mixHash ? integer(shard.mixHash) : '—' }}</td>
+                  <td class="mono">
+                    <a v-if="shard.miner && shard.minerUrl" :href="shard.minerUrl" :title="shard.miner" target="_blank" rel="noopener noreferrer">{{ shortHash(shard.miner, 5) }}</a>
+                    <span v-else-if="shard.miner" :title="shard.miner">{{ shortHash(shard.miner, 5) }}</span>
+                    <span v-else>—</span>
+                  </td>
+                  <td>{{ timestamp(shard.timestamp) }}</td>
                 </tr>
               </tbody>
             </table>

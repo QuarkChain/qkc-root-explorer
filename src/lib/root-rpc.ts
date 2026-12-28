@@ -21,6 +21,9 @@ export interface ShardHeader {
   hash: string
   timestamp: string
   extraData: string
+  miner?: string
+  // QKC shard headers encode the base PoW difficulty in mixHash.
+  mixHash?: string
 }
 
 export interface RootBlock extends RootHeader {
@@ -139,6 +142,8 @@ export function parseBlock(value: unknown): RootBlock {
       !isQuantity(shard.timestamp) ||
       typeof shard.hash !== 'string' ||
       !isHash(shard.hash) ||
+      (shard.mixHash != null && (typeof shard.mixHash !== 'string' || !isHash(shard.mixHash))) ||
+      (shard.miner != null && (typeof shard.miner !== 'string' || !/^0x[\da-f]{40}$/i.test(shard.miner))) ||
       !isBytes(shard.extraData)
     ) {
       throw new RpcError('Invalid shard header response')

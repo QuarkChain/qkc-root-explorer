@@ -338,49 +338,38 @@ span.block-step {
 
 .shard-table {
   table-layout: fixed;
+  min-width: 52rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.shard-table col { width: calc(100% / 9.7); }
+.shard-table .shard-hash-col { width: calc(220% / 9.7); }
+.shard-table .shard-miner-col { width: calc(200% / 9.7); }
+.shard-table .shard-time-col { width: calc(250% / 9.7); }
+
+.panel .shard-table :is(th, td) {
+  text-align: center;
+  padding-inline: 6px;
   white-space: normal;
   overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
 }
 
 .shard-table .hash-cell {
   font-size: 13px;
 }
 
-.shard-table th:nth-child(-n + 2) {
-  /* Reserve space for a full hash and its external link icon. */
-  width: clamp(13cqi, 50cqi - 335px, 23cqi);
-}
-
 .hash-cell small {
   display: block;
   margin-top: 6px;
-}
-
-.shard-hash-short {
-  display: none;
+  white-space: normal;
 }
 
 @container (max-width: 800px) {
-  .shard-table th:nth-child(-n + 2) {
-    width: 28%;
-  }
-
-  .shard-table :is(th, td) {
-    padding-inline: 7px;
-  }
-
   .block-table :is(th, td) {
     padding-inline: 6px;
   }
 
-  .shard-hash-full {
-    display: none;
-  }
-
-  .shard-hash-short {
-    display: inline;
-  }
 }
 
 /* Pagination */
