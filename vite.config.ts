@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type ProxyOptions } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import testnetConfig from './config/testnet-config.json'
 import mainnetConfig from './config/mainnet-config.json'
@@ -14,14 +14,29 @@ export default defineConfig(({ mode }) => {
   const { name, shards, rootRpcUpstream } = parseConfig(network === 'mainnet' ? mainnetConfig : testnetConfig)
   const displayName = name || (network === 'mainnet' ? 'QKC Mainnet' : 'QKC Testnet')
 
-  const proxy = rootRpcUpstream ? {
+  const proxy: Record<string, ProxyOptions> = rootRpcUpstream ? {
     '/rpc': {
       target: rootRpcUpstream,
       changeOrigin: true,
       // The upstream node serves JSON-RPC at /.
       rewrite: () => '/',
     },
-  } : undefined
+  } : {}
+
+  const ports: Record<string, number> = network === 'testnet' ? testnetConfig.shardRpcPorts : mainnetConfig.shardRpcPorts
+  for (const { chainId, explorerUrl } of shards) {
+    const prefix = '^/shards/' + chainId
+    if (ports[chainId]) {
+      const target = new URL(rootRpcUpstream)
+      target.port = String(ports[chainId])
+      proxy[prefix + '/rpc$'] = { target: target.origin, changeOrigin: true, rewrite: () => '/' }
+    }
+    proxy[prefix + '/pending$'] = {
+      target: explorerUrl,
+      changeOrigin: true,
+      rewrite: () => '/api/v2/transactions?filter=pending',
+    }
+  }
 
   return {
     plugins: [vue()],

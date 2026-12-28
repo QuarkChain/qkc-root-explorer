@@ -33,15 +33,6 @@ function toggleTheme() {
   <div class="app-shell" :class="{ dark, 'sidebar-open': sidebarOpen }" :data-network="network" @keydown.esc="closeSidebar">
     <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="Close navigation" @click="closeSidebar" />
 
-    <header class="network-bar">
-      <b>QuarkChain</b>
-      <span>Root chain</span>
-      <small>{{ network }}</small>
-      <button @click="toggleTheme" :aria-label="dark ? 'Light theme' : 'Dark theme'">
-        <Icon :name="dark ? 'sun' : 'moon'" />
-      </button>
-    </header>
-
     <aside id="site-navigation" ref="sidebar" class="sidebar" aria-label="Chain navigation" tabindex="-1">
       <RouterLink to="/" class="brand" aria-label="QuarkChain home" @click="closeSidebar">
         <img class="brand-logo" src="./assets/logo.svg" alt="" width="48" height="44" />
@@ -84,7 +75,7 @@ function toggleTheme() {
               target="_blank"
               rel="noopener noreferrer"
             >
-              {{ shard.name }} <Icon class="external-arrow" name="external" />
+              <span>{{ shard.name }}</span><Icon class="external-arrow" name="external" />
             </a>
             <p v-if="!shards.length" class="muted nav-child">No shards configured</p>
           </div>

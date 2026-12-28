@@ -15,8 +15,8 @@ defineProps<{ blocks: RootBlock[] }>()
           <th scope="col">Block</th>
           <th scope="col">Block hash</th>
           <th scope="col">Age</th>
-          <th scope="col">Shard headers</th>
-          <th scope="col">Size</th>
+          <th scope="col" class="numeric">Shard headers</th>
+          <th scope="col" class="numeric">Size</th>
         </tr>
       </thead>
       <tbody>

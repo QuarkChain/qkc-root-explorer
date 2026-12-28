@@ -1,5 +1,5 @@
 <template>
-  <div class="request-state not-found">
+  <div class="panel request-state not-found">
     <p class="eyebrow">404</p>
     <h1>Page not found</h1>
     <p>This page does not exist.</p>

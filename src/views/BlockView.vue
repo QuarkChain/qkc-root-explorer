@@ -99,10 +99,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
 
   <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root block not found" @retry="reload">
     <template v-if="block">
-      <section class="panel detail-panel">
-        <div class="panel-heading">
-          <h2>Overview</h2>
-        </div>
+      <section class="panel detail-panel" aria-label="Block overview">
         <dl class="details">
           <div>
             <dt>Block height</dt>
@@ -184,7 +181,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
               <thead>
                 <tr>
                   <th scope="col">Chain ID</th>
-                  <th scope="col">Block</th>
+                  <th scope="col" class="numeric">Block</th>
                   <th scope="col">Block hash</th>
                 </tr>
               </thead>

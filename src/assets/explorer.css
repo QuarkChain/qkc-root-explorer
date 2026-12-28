@@ -1,19 +1,20 @@
-/* Page headings */
+/* Shared explorer surfaces */
 h1, h2 {
+  font-size: 22px;
+  line-height: 28px;
   font-weight: 600;
+  letter-spacing: -.4px;
+  color: var(--accent);
   margin: 0;
 }
 
-h1 {
-  font-size: 28px;
-  line-height: 1.25;
-  letter-spacing: -.5px;
-  color: var(--accent);
+@container (max-width: 890px) {
+  main > * { --card-inset: 20px; }
 }
 
-h2 {
-  font-size: 18px;
-  letter-spacing: -.25px;
+@container (max-width: 550px) {
+  main > * { --card-inset: 16px; }
+  h1, h2 { font-size: 20px; }
 }
 
 .eyebrow {
@@ -35,7 +36,7 @@ h2 {
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  margin: 12px 0 28px;
+  margin: 0 0 16px;
 }
 
 .page-header .muted {
@@ -58,7 +59,7 @@ h2 {
   align-items: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--pill-radius);
   padding: 3px 5px 3px 14px;
   background: var(--surface);
 }
@@ -94,7 +95,7 @@ h2 {
 
 .search-button {
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--pill-radius);
   padding: 8px 16px;
   background: var(--accent);
   color: var(--surface);
@@ -109,61 +110,9 @@ h2 {
   color: #d65365;
 }
 
-/* Overview stats */
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: var(--tint);
-  border-radius: 10px;
-  padding: 18px 0;
-}
-
-.stat {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  padding: 0 16px 0 68px;
-  gap: 4px;
-}
-
-.stat + .stat {
-  border-left: 1px solid var(--line);
-}
-
-.stat-label {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.stat-label .icon {
-  position: absolute;
-  left: 26px;
-  top: calc(50% - 12px);
-  width: 24px;
-  height: 24px;
-  color: var(--accent);
-}
-
-.stat strong {
-  font-size: 19px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat strong a:not(:hover) {
-  color: inherit;
-}
-
-.stat strong small {
-  font-size: 13px;
-  color: var(--muted);
-  font-weight: 400;
-}
-
 /* Sections, buttons, and panels */
 .section-block {
-  margin-top: 34px;
+  margin-top: 32px;
 }
 
 .section-heading, .panel-heading {
@@ -184,7 +133,7 @@ h2 {
   background: var(--surface);
   color: var(--text);
   padding: 10px 14px;
-  border-radius: 7px;
+  border-radius: var(--pill-radius);
   font-size: 12px;
 }
 
@@ -195,8 +144,16 @@ h2 {
 
 .panel {
   background: var(--surface);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.not-found {
+  max-width: 520px;
+  margin: 10vh auto;
 }
 
 .panel-heading {
@@ -205,7 +162,8 @@ h2 {
 }
 
 .blocks-panel .panel-heading {
-  font-size: 15px;
+  padding: 14px var(--card-inset);
+  font-size: 14px;
   font-weight: 500;
 }
 
@@ -214,7 +172,12 @@ h2 {
 }
 
 .count-badge {
-  background: var(--tint);
+  display: inline-block;
+  background: var(--selected);
+  border-radius: var(--pill-radius);
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: normal;
   color: var(--accent);
   vertical-align: middle;
 }
@@ -232,16 +195,23 @@ table {
 }
 
 th {
-  padding: 13px 12px;
+  padding: 12px;
+  line-height: 18px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--muted);
+  color: var(--accent);
   background: var(--tint);
 }
 
 td {
-  padding: 16px 12px;
-  border-top: 1px solid var(--line);
+  padding: 12px;
+  line-height: 20px;
+  border-top: 1px solid var(--hairline);
+}
+
+@media (min-width: 761px) {
+  .panel :is(th, td):first-child { padding-left: var(--card-inset); }
+  .panel :is(th, td):last-child { padding-right: var(--card-inset); }
 }
 
 tbody tr:hover {
@@ -283,6 +253,7 @@ tbody tr:hover {
 }
 
 .numeric {
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
@@ -292,8 +263,7 @@ tbody tr:hover {
 
 /* Block details */
 .detail-panel {
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  padding-inline: var(--card-inset);
 }
 
 .detail-mobile-panel {
@@ -302,8 +272,8 @@ tbody tr:hover {
 
 .details {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.4;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .detail-advanced-fields .mono {
@@ -315,13 +285,16 @@ tbody tr:hover {
   grid-template-columns: minmax(180px, 21%) minmax(0, 1fr);
   align-items: baseline;
   gap: 16px;
-  padding: 12px;
-  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+
+.details > div + div {
+  border-top: 1px solid var(--hairline);
 }
 
 .details dt {
-  font-size: 14px;
-  color: var(--accent);
+  font-size: 13px;
+  color: var(--muted);
   font-weight: 500;
 }
 
@@ -343,7 +316,7 @@ dd {
   width: 26px;
   height: 26px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--pill-radius);
   color: var(--muted);
 }
 
@@ -370,7 +343,7 @@ span.block-step {
 }
 
 .shard-table .hash-cell {
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .shard-table th:nth-child(-n + 2) {
@@ -414,7 +387,8 @@ span.block-step {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 0;
+  padding: 16px var(--card-inset);
+  border-top: 1px solid var(--hairline);
   gap: 12px;
 }
 
@@ -494,7 +468,6 @@ span.block-step {
   }
 
   h1 {
-    font-size: 23px;
     margin-bottom: 16px;
   }
 
@@ -508,9 +481,6 @@ span.block-step {
     margin-top: 24px;
   }
 
-  .section-heading {
-    margin-bottom: 8px;
-  }
 
   .latest-link {
     font-size: 12px;
@@ -637,7 +607,7 @@ span.block-step {
   .detail-hash-value {
     margin: 8px 0 0;
     padding: 8px 10px;
-    border-radius: 6px;
+    border-radius: var(--pill-radius);
     background: var(--bg);
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -668,49 +638,6 @@ span.block-step {
     padding: 10px 14px;
   }
 
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-    padding: 0;
-    background: transparent;
-  }
-
-  .stats-grid .stat {
-    gap: 6px;
-    padding: 12px 14px;
-    border: none;
-    border-radius: 8px;
-    background: var(--tint);
-  }
-
-  .stats-grid .stat-primary {
-    grid-column: 1/-1;
-    padding: 14px 16px;
-  }
-
-  .stats-grid .stat-label {
-    gap: 6px;
-    font-size: 12px;
-    line-height: 1.4;
-  }
-
-  .stats-grid .stat-label .icon {
-    display: none;
-  }
-
-  .stats-grid .stat strong {
-    font-size: 17px;
-  }
-
-  .stats-grid .stat-primary strong {
-    font-size: 27px;
-    font-weight: 600;
-  }
-
-  .stats-grid .stat strong small {
-    font-size: 11px;
-  }
-
   .block-table, .block-table tbody {
     display: block;
   }
@@ -734,7 +661,7 @@ span.block-step {
   }
 
   .block-table tr + tr {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--hairline);
   }
 
   .block-table td {
@@ -801,8 +728,7 @@ span.block-step {
 
   .blocks-panel .pagination {
     display: block;
-    padding: 12px 0;
-    border-top: 1px solid var(--line);
+    padding: 12px var(--card-inset);
   }
 
   .blocks-panel .page-size {

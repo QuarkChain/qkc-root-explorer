@@ -23,11 +23,21 @@ Each file contains the network display `name`, its `rootRpcUpstream` for Vite de
 
 The browser calls `/rpc`. The build includes the selected network name and shard list. The upstream address stays on the server.
 
+The overview refreshes every 15 seconds. Map each chain ID to its HTTP port in `shardRpcPorts` on the root RPC host. For QKC headers, PoW difficulty is the integer encoded by `mixHash`. Block time is the difference from the parent timestamp. Blockscout supplies the first page of pending transactions (a plus sign indicates more results).
+
 ## Deployment
 
 Serve `dist/` with an SPA fallback to `index.html`. Proxy `/rpc` to the upstream for the selected network. This example uses Nginx.
 
 ```nginx
+# Repeat these three locations for each enabled shard, using its configured ports.
+location = /shards/110001/rpc {
+    proxy_pass http://root-node.example:18545/;
+}
+location = /shards/110001/pending {
+    proxy_pass http://root-node.example:8101/api/v2/transactions?filter=pending;
+}
+
 location / {
     try_files $uri $uri/ /index.html;
 }
