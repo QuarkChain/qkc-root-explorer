@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { difficulty, interval, localTime } from '../src/lib/overview.ts'
+import { difficulty, discountedDifficulty, interval, localTime } from '../src/lib/overview.ts'
 
 test('QKC difficulty and block intervals preserve integer precision', () => {
-  assert.equal(difficulty('0x4610'), '17,936')
+  assert.equal(difficulty('0x4610'), '17.936 k')
   assert.equal(difficulty('129215000000'), '129.215 G')
+  assert.equal(difficulty('2345678'), '2.346 M')
+  assert.equal(discountedDifficulty(17936n, 20), 896n)
+  assert.equal(discountedDifficulty(7n, 20), 1n)
   assert.equal(interval('0x20', '0x1a'), '6 sec')
   assert.equal(interval('0x20'), '—')
 })

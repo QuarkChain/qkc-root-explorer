@@ -12,11 +12,25 @@ export function localTime(timestamp: string) {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`
 }
 
-export function difficulty(value: string) {
+const units = ['', 'k', 'M', 'G', 'T', 'P', 'E']
+
+export function difficulty(value: bigint | string) {
   const n = BigInt(value)
-  if (n < 1_000_000_000n) return integer(n)
-  const milli = (n + 500_000n) / 1_000_000n
-  return `${integer(milli / 1000n)}.${String(milli % 1000n).padStart(3, '0')} G`
+  if (n < 1000n) return integer(n)
+  let unit = 1
+  let scale = 1000n
+  while (unit < units.length - 1 && n >= scale * 1000n) {
+    scale *= 1000n
+    unit++
+  }
+  const milli = (n * 1000n + scale / 2n) / scale
+  return `${integer(milli / 1000n)}.${String(milli % 1000n).padStart(3, '0')} ${units[unit]}`
+}
+
+// Potential seal difficulty for an eligible miner, following poswshard.DiscountDifficulty.
+export function discountedDifficulty(base: bigint, divider: number) {
+  const discounted = base / BigInt(divider)
+  return discounted > 0n ? discounted : 1n
 }
 
 export function interval(time: string, parent?: string) {
@@ -40,17 +54,21 @@ async function shardHead(path: string, chain: string, signal: AbortSignal) {
         !/^0x[0-9a-f]{40}$/i.test(result.miner)) throw new Error('Invalid shard header')
     return result
   }
-  const head = await header('eth_getHeaderByNumber', 'latest')
+  const head = await header('eth_getHeaderByNumber', 'latest').catch(() => {
+    signal.throwIfAborted()
+    return header('eth_getHeaderByNumber', 'latest')
+  })
   const parent = BigInt(head.number) > 0n
     ? await header('eth_getHeaderByHash', head.parentHash).catch(() => null) : null
   // QKC post-Merge headers store PoW difficulty in MixDigest.
   return {
-    height: BigInt(head.number), miner: String(head.miner), diff: difficulty(head.mixHash),
+    height: BigInt(head.number), miner: String(head.miner), difficulty: BigInt(head.mixHash),
     time: localTime(head.timestamp), elapsed: interval(head.timestamp, parent?.timestamp),
   }
 }
 
 export async function shardStats(chain: string, signal: AbortSignal) {
+  signal = AbortSignal.any([signal, AbortSignal.timeout(13500)])
   const path = '/shards/' + chain
   const [head, pending] = await Promise.all([
     shardHead(path, chain, signal).catch(() => null),

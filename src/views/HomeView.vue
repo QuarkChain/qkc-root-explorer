@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, onActivated, onDeactivated, onUnmounted } from 'vue'
+import { computed, ref, onActivated, onDeactivated, onUnmounted } from 'vue'
 import { NCard, NConfigProvider, NTable } from 'naive-ui'
 import { explorerTheme } from '../theme.ts'
 import { getConfig } from '../config.ts'
 import { useRequest } from '../composables/request.ts'
 import { integer, shortHash } from '../lib/format.ts'
 import { rootRpc } from '../lib/root-rpc.ts'
-import { interval, localTime, shardStats } from '../lib/overview.ts'
+import { difficulty, discountedDifficulty, interval, localTime, shardStats } from '../lib/overview.ts'
+import DifficultyInfo from '../components/DifficultyInfo.vue'
 import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
 
@@ -18,21 +19,36 @@ const { data, loading, error, reload } = useRequest(async signal => {
   return { ...latest, elapsed: interval(latest.timestamp, parent?.timestamp) }
 })
 
-const rows = shards.map(shard => ({
-  ...shard, request: reactive(useRequest(signal => shardStats(shard.chainId, signal))),
+const shardRequests = shards.map(shard => ({
+  shard,
+  request: useRequest(signal => shardStats(shard.chainId, signal)),
+}))
+const rows = computed(() => shardRequests.map(({ shard, request }) => {
+  const stats = request.error.value ? null : request.data.value
+  return { ...shard, head: stats?.head, pending: stats?.pending ?? '—' }
 }))
 
-const loadedShards = computed(() => rows.flatMap(({ chainId, explorerUrl, request }) => {
-  const stats = request.data
-  return stats?.head ? [{ chainId, explorerUrl, head: stats.head, pending: stats.pending }] : []
-}))
+// Keep the layout stable once the first valid shard header arrives.
+const showShardTable = computed<boolean>(previous => previous || rows.value.some(row => !!row.head))
+const refreshing = ref(false)
+const loadingShards = computed(() => refreshing.value || shardRequests.some(({ request }) => request.loading.value))
+
+async function reloadShards() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await Promise.all(shardRequests.map(({ request }) => request.reload()))
+  } finally {
+    refreshing.value = false
+  }
+}
 
 let timer: number
 onActivated(() => {
   timer = window.setInterval(() => {
     if (document.hidden) return
     void reload()
-    for (const row of rows) void row.request.reload()
+    reloadShards()
   }, 15000)
 })
 onDeactivated(() => clearInterval(timer))
@@ -59,23 +75,40 @@ onUnmounted(() => clearInterval(timer))
       </NCard>
     </section>
 
-    <section v-if="loadedShards.length">
-      <h2>Shard Chains <span>{{ loadedShards.length }}</span></h2>
-      <NCard class="card" :content-style="{ padding: 0 }">
-        <div class="shard-list">
+    <section v-if="rows.length">
+      <h2>Shard Chains <span>{{ rows.length }}</span></h2>
+      <NCard class="card shard-card" :content-style="{ padding: 0 }">
+        <div v-if="!showShardTable" class="shard-state" role="status">
+          <template v-if="loadingShards">
+            <span class="spinner" aria-hidden="true" /><span class="sr-only">Loading shards</span>
+          </template>
+          <template v-else>
+            <span>Shard data unavailable</span>
+            <button class="button" @click="reloadShards">Retry</button>
+          </template>
+        </div>
+        <div class="shard-list" :class="{ concealed: !showShardTable }" :inert="!showShardTable">
           <NTable :bordered="false" single-line>
+            <colgroup>
+              <col span="2"><col span="2" class="difficulty-col"><col><col span="2" class="wide"><col>
+            </colgroup>
             <thead><tr>
-              <th>Chain</th><th>Height</th><th>Difficulty</th><th>Block time</th>
+              <th>Chain</th><th>Height</th><th>Difficulty</th><th>Staking Difficulty</th><th>Block time</th>
               <th>Miner</th><th>Timestamp</th><th>Pending Txs</th>
             </tr></thead>
             <tbody>
-              <tr v-for="{ chainId, explorerUrl, head, pending } in loadedShards" :key="chainId">
+              <tr v-for="{ chainId, explorerUrl, head, posw, pending } in rows" :key="chainId">
                 <td data-label="Chain"><a :href="explorerUrl">{{ chainId }}</a></td>
-                <td data-label="Height"><a :href="`${explorerUrl}/block/${head.height}`">{{ integer(head.height) }}</a></td>
-                <td data-label="Difficulty">{{ head.diff }}</td>
-                <td data-label="Block time">{{ head.elapsed }}</td>
-                <td data-label="Miner"><a class="mono" :href="`${explorerUrl}/address/${head.miner}`" :title="head.miner">{{ shortHash(head.miner, 5) }}</a></td>
-                <td data-label="Timestamp">{{ head.time.slice(11) }}<small>{{ head.time.slice(0, 10) }}</small></td>
+                <td data-label="Height"><a v-if="head" :href="`${explorerUrl}/block/${head.height}`">{{ integer(head.height) }}</a><span v-else>—</span></td>
+                <td data-label="Difficulty"><DifficultyInfo v-if="head" :base="head.difficulty" :posw="posw" /><span v-else>—</span></td>
+                <td data-label="Staking Difficulty">
+                  <template v-if="!head || !posw">—</template>
+                  <template v-else-if="posw.enabled">{{ difficulty(discountedDifficulty(head.difficulty, posw.divider)) }}</template>
+                  <template v-else>N/A</template>
+                </td>
+                <td data-label="Block time">{{ head?.elapsed ?? '—' }}</td>
+                <td data-label="Miner"><a v-if="head" class="mono" :href="`${explorerUrl}/address/${head.miner}`" :title="head.miner">{{ shortHash(head.miner, 5) }}</a><span v-else>—</span></td>
+                <td data-label="Timestamp"><template v-if="head">{{ head.time.slice(11) }}<small>{{ head.time.slice(0, 10) }}</small></template><span v-else>—</span></td>
                 <td data-label="Pending Txs" :class="{ muted: pending === '0' }">{{ pending }}</td>
               </tr>
             </tbody>
@@ -111,6 +144,9 @@ h2 span {
   box-shadow: var(--card-shadow);
   overflow: hidden;
 }
+.shard-card { position: relative; }
+.shard-list.concealed { visibility: hidden; }
+.shard-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; color: var(--muted); }
 .shard-list { overflow-x: auto; }
 .overview {
   display: grid;
@@ -141,19 +177,21 @@ dd { margin: 0; font-size: 16px; font-weight: 600; line-height: 22px; overflow-w
 .miner { grid-column: 1 / -1; }
 .miner dd, td .mono { font: 400 13px/20px ui-monospace, monospace; }
 .miner dd { word-break: break-all; text-wrap: balance; }
-.dashboard :is(th, td) { text-align: right; }
-.dashboard th { font-size: 13px; line-height: 18px; }
+.dashboard :is(th, td) { text-align: center; }
+.dashboard th { white-space: normal; font-size: 13px; line-height: 18px; }
 .dashboard td { font-size: 14px; line-height: 20px; }
 .dashboard tr:hover td { background: var(--tint); }
 .dashboard td.muted { color: var(--muted); }
 .dashboard tbody tr:last-child td { border-bottom: none; }
-.dashboard :is(th, td):is(:first-child, :nth-child(5), :nth-child(6)) { text-align: left; }
 td:first-child a { font-weight: 600; }
 small { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
 @container (min-width: 711px) {
-  .dashboard :is(th, td):first-child { padding-left: var(--card-inset); }
-  .dashboard :is(th, td):last-child { padding-right: var(--card-inset); }
-  .dashboard :is(th, td):nth-child(5) { padding-left: 3cqi; }
+  .shard-list tbody tr { height: 62px; }
+  .shard-list table { table-layout: fixed; width: 100%; }
+  col { width: calc(100% / 11); }
+  col.difficulty-col { width: calc(150% / 11); }
+  col.wide { width: calc(200% / 11); }
+  .dashboard :is(th, td) { padding-inline: 8px; }
 }
 @container (min-width: 711px) and (max-width: 890px) {
   .dashboard :is(th, td) { padding-inline: 6px; font-size: 12px; }
@@ -161,11 +199,12 @@ small { display: block; color: var(--muted); font-size: 12px; line-height: 16px;
   .dashboard th { white-space: normal; }
 }
 @container (max-width: 710px) {
+  colgroup { display: none; }
   .shard-list table, tbody { display: block; }
   thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
-  tr { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; border-top: 1px solid var(--hairline); padding: var(--card-inset); }
+  tr { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 44px 60px; gap: 16px; border-top: 1px solid var(--hairline); padding: var(--card-inset); }
   tbody tr:first-child { border-top: none; }
-  .dashboard tr td, .dashboard tr td:nth-child(5) { text-align: left; padding: 0; border: none; }
+  .dashboard tr td { padding: 0; border: none; }
   td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 }
 @container (max-width: 550px) {
@@ -173,8 +212,7 @@ small { display: block; color: var(--muted); font-size: 12px; line-height: 16px;
   dd { font-size: 15px; }
   .timestamp dd { font-size: 14px; }
   .miner dd { font-size: 12px; }
-  tr { grid-template-columns: 1fr 1fr; padding: 16px; }
-  tr td:last-child { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+  tr { grid-template-columns: 1fr 1fr; grid-template-rows: 57px 44px 44px 60px; padding: 16px; }
   tr td:nth-child(-n+2) { font-size: 15px; padding-bottom: 12px; border-bottom: 1px solid var(--hairline); }
 }
 </style>

@@ -1,47 +1,104 @@
 {
   "name": "QuarkChain Testnet",
   "rootRpcUpstream": "http://65.108.230.142:18391",
-  "shardRpcPorts": {"110001": 18545, "110002": 18546, "110003": 18547, "110004": 18548, "110005": 18549, "110006": 18550, "110007": 18551, "110008": 18552},
+  "shardRpcPorts": {
+    "110001": 18545,
+    "110002": 18546,
+    "110003": 18547,
+    "110004": 18548,
+    "110005": 18549,
+    "110006": 18550,
+    "110007": 18551,
+    "110008": 18552
+  },
   "shards": [
     {
       "chainId": "110001",
       "name": "Shard 110001",
-      "explorerUrl": "http://65.108.230.142:8101"
+      "explorerUrl": "http://65.108.230.142:8101",
+      "posw": {
+        "enabled": false,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "0"
+      }
     },
     {
       "chainId": "110002",
       "name": "Shard 110002",
-      "explorerUrl": "http://65.108.230.142:8102"
+      "explorerUrl": "http://65.108.230.142:8102",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "20000"
+      }
     },
     {
       "chainId": "110003",
       "name": "Shard 110003",
-      "explorerUrl": "http://65.108.230.142:8103"
+      "explorerUrl": "http://65.108.230.142:8103",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "40000"
+      }
     },
     {
       "chainId": "110004",
       "name": "Shard 110004",
-      "explorerUrl": "http://65.108.230.142:8104"
+      "explorerUrl": "http://65.108.230.142:8104",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "80000"
+      }
     },
     {
       "chainId": "110005",
       "name": "Shard 110005",
-      "explorerUrl": "http://65.108.230.142:8105"
+      "explorerUrl": "http://65.108.230.142:8105",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "160000"
+      }
     },
     {
       "chainId": "110006",
       "name": "Shard 110006",
-      "explorerUrl": "http://65.108.230.142:8106"
+      "explorerUrl": "http://65.108.230.142:8106",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "320000"
+      }
     },
     {
       "chainId": "110007",
       "name": "Shard 110007",
-      "explorerUrl": "http://65.108.230.142:8107"
+      "explorerUrl": "http://65.108.230.142:8107",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "40000"
+      }
     },
     {
       "chainId": "110008",
       "name": "Shard 110008",
-      "explorerUrl": "http://65.108.230.142:8108"
+      "explorerUrl": "http://65.108.230.142:8108",
+      "posw": {
+        "enabled": true,
+        "windowSize": 256,
+        "divider": 20,
+        "baseStakeQkc": "160000"
+      }
     }
   ]
 }

@@ -1,5 +1,13 @@
 export const integer = (value: string | bigint): string => BigInt(value).toLocaleString('en-US')
 
+export function qkcAmount(raw: string): string {
+  const units = BigInt(raw)
+  const scale = 10n ** 18n
+  const whole = integer(units / scale)
+  const fraction = (units % scale).toString().padStart(18, '0').replace(/0+$/, '')
+  return `${whole}${fraction ? '.' + fraction : ''} QKC`
+}
+
 export const shortHash = (value: string, visibleDigits = 8): string =>
   `${value.slice(0, 2 + visibleDigits)}…${value.slice(-visibleDigits)}`
 

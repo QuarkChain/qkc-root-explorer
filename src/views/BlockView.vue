@@ -3,11 +3,10 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRequest } from '../composables/request.ts'
 import { decodeChainId, rootRpc } from '../lib/root-rpc.ts'
-import { integer, shortHash, timestamp } from '../lib/format.ts'
+import { integer, qkcAmount, shortHash, timestamp } from '../lib/format.ts'
 import { getConfig } from '../config.ts'
 import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
-import SearchBox from '../components/SearchBox.vue'
 
 const { selector } = defineProps<{ selector: string }>()
 const previous = useRouter().options.history.state.back
@@ -24,7 +23,7 @@ const hasNext = computed(() => latest.value !== null && height.value < BigInt(la
 const fields = computed(() => block.value ? [
   { label: 'Version', value: integer(block.value.version) },
   { label: 'Miner', value: block.value.miner, group: 'advanced' },
-  { label: 'Coinbase amount (raw)', value: integer(block.value.coinbaseAmount), amount: true },
+  { label: 'Coinbase amount', value: qkcAmount(block.value.coinbaseAmount), amount: true },
   { label: 'Difficulty', value: integer(block.value.difficulty) },
   { label: 'Total difficulty', value: integer(block.value.totalDifficulty) },
   { label: 'Size (SSZ)', value: `${integer(block.value.size)} bytes` },
@@ -94,7 +93,6 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
       <RouterLink v-else to="/blocks" class="breadcrumb">← Root blocks</RouterLink>
       <h1>Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
     </div>
-    <SearchBox />
   </div>
 
   <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root block not found" @retry="reload">

@@ -1,4 +1,12 @@
+export interface PoSWConfig {
+  enabled: boolean
+  windowSize: number
+  divider: number
+  baseStakeQkc: string
+}
+
 interface ShardConfig {
+  posw?: PoSWConfig
   chainId: string
   name: string
   explorerUrl: string
@@ -46,6 +54,16 @@ function asExplorerUrl(value: unknown): string {
   return url.href.replace(/\/$/, '')
 }
 
+function parsePoSW(value: unknown): PoSWConfig | undefined {
+  if (value === undefined) return undefined
+  const { enabled, windowSize, divider, baseStakeQkc } = asObject(value)
+  if (typeof enabled !== 'boolean' || typeof windowSize !== 'number' ||
+      !Number.isSafeInteger(windowSize) || windowSize < 1 || typeof divider !== 'number' ||
+      !Number.isSafeInteger(divider) || divider < 1 || typeof baseStakeQkc !== 'string' ||
+      !/^\d+$/.test(baseStakeQkc)) throw new Error('Invalid shard PoSW settings')
+  return { enabled, windowSize, divider, baseStakeQkc }
+}
+
 function parseShards(value: unknown): ShardConfig[] {
   if (!Array.isArray(value)) throw new Error('Invalid shards configuration')
 
@@ -72,6 +90,7 @@ function parseShards(value: unknown): ShardConfig[] {
 
       return {
         chainId,
+        posw: parsePoSW(shard.posw),
         name: asText(shard.name, 'shard name'),
         explorerUrl: asExplorerUrl(shard.explorerUrl),
         enabled,

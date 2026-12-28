@@ -41,10 +41,10 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
 </script>
 
 <template>
-  <div class="page-header">
-    <h1>Root blocks</h1>
+  <header class="blocks-header">
     <SearchBox />
-  </div>
+    <h1>Root blocks</h1>
+  </header>
   <div class="panel blocks-panel">
     <div class="panel-heading">
       <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root block history' }}</span>
@@ -71,3 +71,9 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
     </nav>
   </div>
 </template>
+
+<style scoped>
+.blocks-header { display: grid; gap: 24px; margin-bottom: 16px; }
+.blocks-header .search-box { width: 100%; }
+.blocks-header h1 { margin: 0; }
+</style>
