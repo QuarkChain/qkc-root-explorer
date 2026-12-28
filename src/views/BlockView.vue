@@ -24,7 +24,7 @@ const hasNext = computed(() => latest.value !== null && height.value < BigInt(la
 const fields = computed(() => block.value ? [
   { label: 'Version', value: integer(block.value.version) },
   { label: 'Miner', value: block.value.miner, group: 'advanced' },
-  { label: 'Coinbase amount (raw)', value: integer(block.value.coinbaseAmount) },
+  { label: 'Coinbase amount (raw)', value: integer(block.value.coinbaseAmount), amount: true },
   { label: 'Difficulty', value: integer(block.value.difficulty) },
   { label: 'Total difficulty', value: integer(block.value.totalDifficulty) },
   { label: 'Size (SSZ)', value: `${integer(block.value.size)} bytes` },
@@ -83,23 +83,25 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
     ...header,
     chainId,
     url: shard ? `${shard.explorerUrl}/block/${header.hash}` : null,
-    name: shard?.name,
   }
 }) ?? [])
 </script>
 
 <template>
-  <a v-if="previousList" :href="previousList" class="breadcrumb" @click.exact.prevent="$router.back()">← Root blocks</a>
-  <RouterLink v-else to="/blocks" class="breadcrumb">← Root blocks</RouterLink>
-  <h1 class="page-title">Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
+  <div class="page-header">
+    <div>
+      <a v-if="previousList" :href="previousList" class="breadcrumb" @click.exact.prevent="$router.back()">← Root blocks</a>
+      <RouterLink v-else to="/blocks" class="breadcrumb">← Root blocks</RouterLink>
+      <h1>Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
+    </div>
+    <SearchBox />
+  </div>
 
-  <SearchBox />
   <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root block not found" @retry="reload">
     <template v-if="block">
       <section class="panel detail-panel">
         <div class="panel-heading">
           <h2>Overview</h2>
-          <span class="tag">ROOT CHAIN</span>
         </div>
         <dl class="details">
           <div>
@@ -128,7 +130,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
           <div class="detail-desktop-row"><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
           <div><dt>Timestamp</dt><dd>{{ timestamp(block.timestamp) }}</dd></div>
           <div><dt>Shard block headers</dt><dd>{{ shards.length }}</dd></div>
-          <div v-for="{ label, value, group } in fields" :key="label" :class="{ 'detail-desktop-row': group }">
+          <div v-for="{ label, value, group, amount } in fields" :key="label" :class="{ 'detail-desktop-row': group, 'amount-row': amount }">
             <dt>{{ label }}</dt>
             <dd :class="{ mono: value.startsWith('0x') }">{{ value }}</dd>
           </div>
@@ -177,11 +179,10 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
         <div class="panel">
           <div v-if="!shards.length" class="request-state">This root block contains no shard block headers.</div>
           <div v-else class="table-scroll">
-            <table>
+            <table class="shard-table">
               <caption class="sr-only">Shard block headers</caption>
               <thead>
                 <tr>
-                  <th scope="col">Shard</th>
                   <th scope="col">Chain ID</th>
                   <th scope="col">Block</th>
                   <th scope="col">Block hash</th>
@@ -189,25 +190,26 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
               </thead>
               <tbody>
                 <tr v-for="(shard, index) in shards" :key="`${shard.hash}-${index}`">
-                  <td>{{ shard.name ?? 'Unconfigured shard' }}</td>
-                  <td class="mono">{{ shard.chainId ?? 'Unrecognized extraData' }}</td>
+                  <td>
+                    <template v-if="shard.chainId">{{ shard.chainId }}</template>
+                    <span v-else class="muted">Unrecognized extraData</span>
+                  </td>
                   <td class="numeric">{{ integer(shard.number) }}</td>
                   <td class="mono hash-cell">
-                    <a
-                      v-if="shard.url"
-                      :href="shard.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      :aria-label="`Open shard block ${shard.hash} in Blockscout`"
+                    <component
+                      :is="shard.url ? 'a' : 'span'"
+                      v-bind="shard.url ? {
+                        href: shard.url,
+                        target: '_blank',
+                        rel: 'noopener noreferrer',
+                        'aria-label': `Open shard block ${shard.hash} in Blockscout`,
+                      } : {}"
                     >
                       <span class="shard-hash-full">{{ shard.hash }}</span>
                       <span class="shard-hash-short">{{ shortHash(shard.hash, 4) }}</span>
-                    </a>
-                    <template v-else>
-                      <span class="shard-hash-full">{{ shard.hash }}</span>
-                      <span class="shard-hash-short">{{ shortHash(shard.hash, 4) }}</span>
-                      <small class="muted">No explorer mapping configured</small>
-                    </template>
+                      <Icon v-if="shard.url" class="external-arrow" name="external" />
+                    </component>
+                    <small v-if="!shard.url" class="muted">No explorer mapping configured</small>
                   </td>
                 </tr>
               </tbody>

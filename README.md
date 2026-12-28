@@ -16,7 +16,7 @@ The [environment template](.env.example) selects `testnet` by default. To switch
 
 ## Configuration
 
-- [`config/testnet-config.json`](config/testnet-config.json) uses the existing devnet node.
+- [`config/testnet-config.json`](config/testnet-config.json) configures the testnet root node and eight shard explorers (110001–110008).
 - [`config/mainnet-config.json`](config/mainnet-config.json) starts with a blank name and upstream and an empty shard list. It builds with those defaults.
 
 Each file contains the network display `name`, its `rootRpcUpstream` for Vite dev and preview, and the list of `shards`. A shard has a decimal `chainId` string, a `name`, and its Blockscout `explorerUrl`. Optional `enabled` and `sortOrder` fields control visibility and ordering.

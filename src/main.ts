@@ -20,5 +20,5 @@ const router = createRouter({
   scrollBehavior: (_to, _from, savedPosition) => savedPosition ?? { top: 0 },
 })
 
-document.title = `${getConfig().name} Root Chain Explorer`
+document.title = `${getConfig().name} Explorer`
 createApp(App).use(router).mount('#app')

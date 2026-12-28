@@ -10,20 +10,24 @@ export function useRequest<Data>(fetcher: (signal: AbortSignal) => Promise<Data>
   let updatedAt = 0
 
   async function reload(): Promise<void> {
-    controller?.abort()
+    if (controller) return
     loading.value = data.value === null
     error.value = ''
 
     const current = new AbortController()
+    const timeout = AbortSignal.timeout(15_000)
+    const signal = AbortSignal.any([current.signal, timeout])
     controller = current
     try {
-      const result = await fetcher(current.signal)
+      const result = await fetcher(signal)
+      signal.throwIfAborted()
       if (current.signal.aborted) return
       data.value = result
       updatedAt = Date.now()
     } catch (cause) {
       if (!current.signal.aborted) {
-        error.value = cause instanceof Error ? cause.message : 'Request failed'
+        error.value = timeout.aborted ? 'Loading timed out. Please try again.'
+          : cause instanceof Error ? cause.message : 'Request failed'
       }
     } finally {
       if (!current.signal.aborted) {

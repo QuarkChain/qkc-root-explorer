@@ -1,5 +1,5 @@
 {
-  "name": "QKC Devnet",
+  "name": "QuarkChain Testnet",
   "rootRpcUpstream": "http://65.108.230.142:18391",
   "shards": [
     {
@@ -11,6 +11,36 @@
       "chainId": "110002",
       "name": "Shard 110002",
       "explorerUrl": "http://65.108.230.142:8102"
+    },
+    {
+      "chainId": "110003",
+      "name": "Shard 110003",
+      "explorerUrl": "http://65.108.230.142:8103"
+    },
+    {
+      "chainId": "110004",
+      "name": "Shard 110004",
+      "explorerUrl": "http://65.108.230.142:8104"
+    },
+    {
+      "chainId": "110005",
+      "name": "Shard 110005",
+      "explorerUrl": "http://65.108.230.142:8105"
+    },
+    {
+      "chainId": "110006",
+      "name": "Shard 110006",
+      "explorerUrl": "http://65.108.230.142:8106"
+    },
+    {
+      "chainId": "110007",
+      "name": "Shard 110007",
+      "explorerUrl": "http://65.108.230.142:8107"
+    },
+    {
+      "chainId": "110008",
+      "name": "Shard 110008",
+      "explorerUrl": "http://65.108.230.142:8108"
     }
   ]
 }

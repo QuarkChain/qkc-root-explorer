@@ -41,19 +41,18 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
 </script>
 
 <template>
-  <div class="page-title">
+  <div class="page-header">
     <h1>Root blocks</h1>
-    <RouterLink
-      v-if="query.page !== undefined || query.head !== undefined"
-      class="button"
-      to="/blocks"
-    >Back to latest blocks</RouterLink>
+    <SearchBox />
   </div>
-
-  <SearchBox class="blocks-search" />
   <div class="panel blocks-panel">
     <div class="panel-heading">
       <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root block history' }}</span>
+      <RouterLink
+        v-if="query.page !== undefined || query.head !== undefined"
+        class="latest-link"
+        to="/blocks"
+      >Latest blocks ↑</RouterLink>
     </div>
 
     <RequestState :loading="loading" :error="error" :empty="!data" @retry="reload">

@@ -33,34 +33,45 @@ function toggleTheme() {
   <div class="app-shell" :class="{ dark, 'sidebar-open': sidebarOpen }" :data-network="network" @keydown.esc="closeSidebar">
     <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="Close navigation" @click="closeSidebar" />
 
+    <header class="network-bar">
+      <b>QuarkChain</b>
+      <span>Root chain</span>
+      <small>{{ network }}</small>
+      <button @click="toggleTheme" :aria-label="dark ? 'Light theme' : 'Dark theme'">
+        <Icon :name="dark ? 'sun' : 'moon'" />
+      </button>
+    </header>
+
     <aside id="site-navigation" ref="sidebar" class="sidebar" aria-label="Chain navigation" tabindex="-1">
-      <RouterLink to="/" class="brand" @click="closeSidebar">
+      <RouterLink to="/" class="brand" aria-label="QuarkChain home" @click="closeSidebar">
         <img class="brand-logo" src="./assets/logo.svg" alt="" width="48" height="44" />
         <span>QuarkChain<small>{{ network }} explorer</small></span>
       </RouterLink>
 
       <nav>
-        <RouterLink to="/" class="nav-item" exact-active-class="active" @click="closeSidebar">
-          <Icon name="chain" /> Root Chain
-        </RouterLink>
-        <RouterLink
-          to="/blocks"
-          class="nav-item"
-          :class="{ active: $route.path.startsWith('/block/') }"
-          active-class="active"
-          @click="closeSidebar"
-        >
-          <Icon name="block" /> Root blocks
-        </RouterLink>
-
+        <div class="root-nav">
+          <RouterLink to="/" title="Root chain" class="nav-item" exact-active-class="active" @click="closeSidebar">
+            <Icon name="chain" /> <span>Root Chain</span>
+          </RouterLink>
+          <RouterLink
+            to="/blocks" title="Root blocks"
+            class="nav-item"
+            :class="{ active: $route.path.startsWith('/block/') }"
+            active-class="active"
+            @click="closeSidebar"
+          >
+            <Icon name="block" /> <span>Root blocks</span>
+          </RouterLink>
+        </div>
         <div class="shard-group">
           <button
             class="nav-item shard-toggle"
+            title="Shard explorers"
             :aria-expanded="shardsOpen"
             aria-controls="shard-navigation"
             @click="shardsOpen = !shardsOpen"
           >
-            <Icon name="shards" /> Shard explorers
+            <Icon name="shards" /> <span>Shard explorers</span>
             <span class="nav-count">{{ shards.length }}</span>
             <Icon class="chevron" name="down" />
           </button>

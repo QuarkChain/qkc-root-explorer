@@ -3,12 +3,12 @@ import { getConfig } from '../config.ts'
 import { useRequest } from '../composables/request.ts'
 import { integer, timestamp } from '../lib/format.ts'
 import { rootRpc } from '../lib/root-rpc.ts'
+import SearchBox from '../components/SearchBox.vue'
 import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
 import BlockTable from '../components/BlockTable.vue'
 
 const { shards } = getConfig()
-const explorerHost = (url: string) => new URL(url).host
 
 const { data, loading, error, reload } = useRequest(async (signal) => {
   const latest = await rootRpc.latest(signal)
@@ -18,7 +18,10 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
 </script>
 
 <template>
-  <h1 class="page-title">Root Chain</h1>
+  <div class="page-header">
+    <h1>Root chain explorer</h1>
+    <SearchBox />
+  </div>
 
   <section class="stats-grid" aria-label="Network overview">
     <div class="stat stat-primary">
@@ -50,31 +53,6 @@ const { data, loading, error, reload } = useRequest(async (signal) => {
       <RequestState :loading="loading" :error="error" :empty="!data?.blocks.length" @retry="reload">
         <BlockTable v-if="data" :blocks="data.blocks" />
       </RequestState>
-    </div>
-  </section>
-
-  <section class="section-block" id="shards">
-    <div class="section-heading">
-      <h2>Shard explorers</h2>
-      <span class="muted">Blockscout</span>
-    </div>
-    <div class="shards-grid">
-      <a
-        v-for="shard in shards"
-        :key="shard.chainId"
-        :href="shard.explorerUrl"
-        class="shard-card"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <Icon name="shards" class="shard-symbol" />
-        <div>
-          <h3>{{ shard.name }}</h3>
-          <p>Chain ID {{ shard.chainId }} · {{ explorerHost(shard.explorerUrl) }}</p>
-        </div>
-        <Icon class="external-arrow" name="external" />
-      </a>
-      <div v-if="!shards.length" class="panel request-state">No shard explorers are configured for this network.</div>
     </div>
   </section>
 </template>

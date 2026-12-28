@@ -38,6 +38,24 @@ interface RpcRequest {
 
 export class RpcError extends Error {}
 
+class TransientRpcError extends RpcError {}
+
+function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const finish = () => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }
+    const timer = setTimeout(finish, milliseconds)
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+}
+
 const REQUEST_TIMEOUT_MS = 12_000
 const MAX_PAGE_SIZE = 20
 const PAGE_BATCH_SIZE = 10
@@ -162,6 +180,25 @@ function parseRequestedBlock(value: unknown, selector: string): RootBlock | null
 export class RootRpc {
   private nextId = 0
   private readonly url: string
+  private readonly blocks = new Map<string, { block: RootBlock; updatedAt: number }>()
+  private head: { value: RootHeader | null; updatedAt: number } | undefined
+
+  private cachedBlock(selector: string): RootBlock | undefined {
+    const cached = this.blocks.get(selector)
+    return cached && Date.now() - cached.updatedAt < (isHash(selector) ? 300_000 : 10_000)
+      ? cached.block : undefined
+  }
+
+  private remember(block: RootBlock, canonical: boolean): void {
+    const keys = [block.hash.toLowerCase()]
+    if (canonical) keys.push(BigInt(block.number).toString())
+    for (const key of keys) {
+      if (this.blocks.get(key)?.block === block) continue
+      this.blocks.delete(key)
+      this.blocks.set(key, { block, updatedAt: Date.now() })
+    }
+    while (this.blocks.size > 400) this.blocks.delete(this.blocks.keys().next().value!)
+  }
 
   constructor(url: string) {
     this.url = url
@@ -179,27 +216,46 @@ export class RootRpc {
   private async post(body: RpcRequest | RpcRequest[], signal?: AbortSignal): Promise<unknown> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+    try {
+      for (let attempt = 0; ; attempt++) {
+        combinedSignal.throwIfAborted()
+        try {
+          return await this.postOnce(body, combinedSignal)
+        } catch (error) {
+          if (combinedSignal.aborted || !(error instanceof TransientRpcError) || attempt >= 2) throw error
+          await pause(400 * 2 ** attempt + Math.random() * 200, combinedSignal)
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (timeout.aborted) throw new RpcError('The root node response timed out.')
+      throw error
+    }
+  }
 
+  private async postOnce(body: RpcRequest | RpcRequest[], signal: AbortSignal): Promise<unknown> {
     let response: Response
     try {
       response = await fetch(this.url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: combinedSignal,
+        signal,
       })
     } catch (error) {
       if (signal?.aborted) throw error
-      throw new RpcError('Root RPC is unavailable or timed out. Please try again.')
+      throw new TransientRpcError('The root node is temporarily unreachable.')
     }
 
-    if (!response.ok) throw new RpcError(`Root RPC request failed (HTTP ${response.status})`)
+    if (!response.ok) {
+      const ErrorType = [408, 429, 500, 502, 503, 504].includes(response.status) ? TransientRpcError : RpcError
+      throw new ErrorType(`Root RPC request failed (HTTP ${response.status})`)
+    }
 
     try {
       return await response.json()
     } catch (error) {
       if (signal?.aborted) throw error
-      if (timeout.aborted) throw new RpcError('Root RPC response timed out. Please try again.')
       throw new RpcError('Root RPC returned invalid JSON')
     }
   }
@@ -227,14 +283,23 @@ export class RootRpc {
   }
 
   async latest(signal?: AbortSignal): Promise<RootHeader | null> {
+    signal?.throwIfAborted()
+    if (this.head && Date.now() - this.head.updatedAt < 10_000) return this.head.value
     const value = await this.call(this.request('root_getHeaderByNumber', 'latest'), signal)
-    return value === null ? null : parseHeader(value)
+    const header = value === null ? null : parseHeader(value)
+    this.head = { value: header, updatedAt: Date.now() }
+    return header
   }
 
   async block(input: string, signal?: AbortSignal): Promise<RootBlock | null> {
     const selector = blockSelector(input)
+    signal?.throwIfAborted()
+    const cached = this.cachedBlock(selector)
+    if (cached) return cached
     const value = await this.call(this.blockRequest(selector), signal)
-    return parseRequestedBlock(value, selector)
+    const block = parseRequestedBlock(value, selector)
+    if (block) this.remember(block, !isHash(selector))
+    return block
   }
 
   async page(from: bigint, count: number, signal?: AbortSignal): Promise<RootBlock[]> {
@@ -242,6 +307,10 @@ export class RootRpc {
       throw new RpcError('Invalid block page')
     }
 
+    return this.loadPage(from, count, true, signal)
+  }
+
+  private async loadPage(from: bigint, count: number, useCache: boolean, signal?: AbortSignal): Promise<RootBlock[]> {
     const blocks: RootBlock[] = []
     const pageLength = Math.min(count, Number(from + 1n))
     for (let offset = 0; offset < pageLength; offset += PAGE_BATCH_SIZE) {
@@ -249,9 +318,13 @@ export class RootRpc {
         { length: Math.min(PAGE_BATCH_SIZE, pageLength - offset) },
         (_, index) => (from - BigInt(offset + index)).toString(),
       )
-      const results = await this.batch(selectors.map((selector) => this.blockRequest(selector)), signal)
+      signal?.throwIfAborted()
+      const cached = selectors.map((selector) => useCache ? this.cachedBlock(selector) : undefined)
+      const missing = selectors.filter((_, index) => !cached[index])
+      const results = missing.length ? await this.batch(missing.map((selector) => this.blockRequest(selector)), signal) : []
+      let resultIndex = 0
       for (const [index, selector] of selectors.entries()) {
-        const block = parseRequestedBlock(results[index], selector)
+        const block = cached[index] ?? parseRequestedBlock(results[resultIndex++], selector)
         if (!block) {
           throw new RpcError('A block in this page is unavailable. Refresh to query the current chain.')
         }
@@ -265,8 +338,11 @@ export class RootRpc {
       return child !== undefined && child.parentHash.toLowerCase() !== block.hash.toLowerCase()
     })
     if (hasGap) {
+      for (const block of blocks) this.blocks.delete(BigInt(block.number).toString())
+      if (useCache) return this.loadPage(from, count, false, signal)
       throw new RpcError('The root chain changed while loading this page. Please refresh.')
     }
+    for (const block of blocks) this.remember(block, true)
     return blocks
   }
 }
