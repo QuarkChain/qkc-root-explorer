@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
+import { NNotificationProvider } from 'naive-ui'
 import { getConfig } from './config.ts'
+import { explorerTheme } from './theme.ts'
 import Icon from './components/Icon.vue'
 
 const { network, shards } = getConfig()
@@ -52,6 +54,9 @@ function toggleTheme() {
             @click="closeSidebar"
           >
             <Icon name="block" /> <span>Root blocks</span>
+          </RouterLink>
+          <RouterLink to="/transfer" class="nav-item" active-class="active" @click="closeSidebar">
+            <Icon name="transfer" /> <span>Cross-shard</span>
           </RouterLink>
         </div>
         <div class="shard-group">
@@ -107,11 +112,14 @@ function toggleTheme() {
       </header>
 
       <main id="main-content" class="container">
-        <RouterView v-slot="{ Component, route }">
-          <KeepAlive include="HomeView,BlocksView" :max="8">
-            <component :is="Component" :key="route.fullPath.split('#')[0]" />
-          </KeepAlive>
-        </RouterView>
+        <NNotificationProvider placement="top-right" to=".app-shell" :max="3" :scrollable="false"
+          keep-alive-on-hover :theme-overrides="explorerTheme.Notification">
+          <RouterView v-slot="{ Component, route }">
+            <KeepAlive include="HomeView,BlocksView" :max="8">
+              <component :is="Component" :key="route.fullPath.split('#')[0]" />
+            </KeepAlive>
+          </RouterView>
+        </NNotificationProvider>
       </main>
     </div>
   </div>

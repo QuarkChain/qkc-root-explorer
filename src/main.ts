@@ -14,6 +14,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: HomeView },
     { path: '/blocks', component: BlocksView, props: route => ({ query: route.query }) },
+    { path: '/transfer', component: () => import('./views/TransferView.vue') },
     { path: '/block/:selector', component: BlockView, props: true },
     { path: '/:pathMatch(.*)*', component: NotFoundView },
   ],

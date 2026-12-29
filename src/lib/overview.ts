@@ -47,6 +47,14 @@ async function json(path: string, signal: AbortSignal, body?: object) {
   return response.json()
 }
 
+export async function shardBalance(chain: string, address: string, signal: AbortSignal): Promise<bigint> {
+  const { result } = await json('/shards/' + chain + '/rpc', signal, {
+    jsonrpc: '2.0', id: 1, method: 'eth_getBalance', params: [address, 'latest'],
+  })
+  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Invalid shard balance')
+  return BigInt(result)
+}
+
 async function shardHead(path: string, chain: string, signal: AbortSignal) {
   const header = async (method: string, selector: string) => {
     const { result } = await json(path + '/rpc', signal, { jsonrpc: '2.0', id: 1, method, params: [selector] })

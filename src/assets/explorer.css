@@ -445,11 +445,6 @@ span.block-step {
   white-space: nowrap;
 }
 
-.bootstrap {
-  padding: 40px;
-  font-family: sans-serif;
-}
-
 /* Compact layouts */
 @container (max-width: 680px) {
   .page-header {

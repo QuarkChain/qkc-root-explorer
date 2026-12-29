@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
     throw new Error('EXPLORER_NETWORK must be testnet or mainnet')
   }
 
-  const { name, shards, rootRpcUpstream } = parseConfig(network === 'mainnet' ? mainnetConfig : testnetConfig)
+  const { name, shards, rootRpcUpstream, xShardOutboxAddress } = parseConfig(network === 'mainnet' ? mainnetConfig : testnetConfig)
   const displayName = name || (network === 'mainnet' ? 'QKC Mainnet' : 'QKC Testnet')
 
   const proxy: Record<string, ProxyOptions> = rootRpcUpstream ? {
@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue()],
     define: {
-      __EXPLORER_CONFIG__: JSON.stringify({ network, name: displayName, shards }),
+      __EXPLORER_CONFIG__: JSON.stringify({ network, name: displayName, shards, xShardOutboxAddress }),
     },
     server: {
       proxy,

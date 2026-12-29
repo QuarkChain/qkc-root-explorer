@@ -1,5 +1,6 @@
 {
   "name": "QuarkChain Testnet",
+  "xShardOutboxAddress": "0x000000000000000000000000000000514b430100",
   "rootRpcUpstream": "http://65.108.230.142:18391",
   "shardRpcPorts": {
     "110001": 18545,

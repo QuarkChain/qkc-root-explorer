@@ -16,6 +16,7 @@ interface ShardConfig {
 
 interface NetworkConfig {
   name: string
+  xShardOutboxAddress?: string
   shards: ShardConfig[]
 }
 
@@ -102,10 +103,14 @@ function parseShards(value: unknown): ShardConfig[] {
 }
 
 export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: string } {
-  const { name, shards, rootRpcUpstream } = asObject(value)
+  const { name, shards, rootRpcUpstream, xShardOutboxAddress } = asObject(value)
   if (typeof name !== 'string' || typeof rootRpcUpstream !== 'string') {
     throw new Error('The network name and RPC upstream must be strings')
   }
 
-  return { name: name.trim(), rootRpcUpstream: rootRpcUpstream.trim(), shards: parseShards(shards) }
+  if (xShardOutboxAddress !== undefined && (typeof xShardOutboxAddress !== 'string' ||
+      !/^0x[\da-f]{40}$/i.test(xShardOutboxAddress) || BigInt(xShardOutboxAddress) === 0n)) {
+    throw new Error('Invalid cross-shard outbox address')
+  }
+  return { name: name.trim(), xShardOutboxAddress, rootRpcUpstream: rootRpcUpstream.trim(), shards: parseShards(shards) }
 }

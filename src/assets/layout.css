@@ -291,8 +291,12 @@ main {
     transition: transform .22s cubic-bezier(.3, .7, .3, 1);
   }
 
-  .root-nav:has(a:last-child.active)::before {
+  .root-nav:has(a:nth-child(2).active)::before {
     transform: translateY(calc(100% + 6px));
+  }
+
+  .root-nav:has(a:nth-child(3).active)::before {
+    transform: translateY(calc(200% + 12px));
   }
 
   .root-nav:not(:has(.active))::before {

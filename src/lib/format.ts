@@ -1,10 +1,21 @@
 export const integer = (value: string | bigint): string => BigInt(value).toLocaleString('en-US')
 
-export function qkcAmount(raw: string): string {
-  const units = BigInt(raw)
-  const scale = 10n ** 18n
-  const whole = integer(units / scale)
-  const fraction = (units % scale).toString().padStart(18, '0').replace(/0+$/, '')
+const QKC_SCALE = 10n ** 18n
+const QKC_CENT = QKC_SCALE / 100n
+
+function qkcDisplayPlaces(units: bigint): number {
+  return units > 0n && units < QKC_CENT ? Math.min(18, 20 - units.toString().length) : 2
+}
+
+export function qkcAmount(raw: string | bigint, display: 'exact' | 'short' = 'exact'): string {
+  let units = BigInt(raw)
+  if (display === 'short') {
+    const step = 10n ** BigInt(18 - qkcDisplayPlaces(units))
+    units = ((units + step / 2n) / step) * step
+  }
+  const whole = integer(units / QKC_SCALE)
+  const digits = (units % QKC_SCALE).toString().padStart(18, '0')
+  const fraction = display === 'short' ? digits.slice(0, qkcDisplayPlaces(units)) : digits.replace(/0+$/, '')
   return `${whole}${fraction ? '.' + fraction : ''} QKC`
 }
 
