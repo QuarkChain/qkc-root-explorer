@@ -47,12 +47,20 @@ async function json(path: string, signal: AbortSignal, body?: object) {
   return response.json()
 }
 
-export async function shardBalance(chain: string, address: string, signal: AbortSignal): Promise<bigint> {
+async function shardQuantity(chain: string, method: string, params: string[], signal: AbortSignal): Promise<bigint> {
   const { result } = await json('/shards/' + chain + '/rpc', signal, {
-    jsonrpc: '2.0', id: 1, method: 'eth_getBalance', params: [address, 'latest'],
+    jsonrpc: '2.0', id: 1, method, params,
   })
-  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Invalid shard balance')
+  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Invalid shard RPC response')
   return BigInt(result)
+}
+
+export function shardBalance(chain: string, address: string, signal: AbortSignal): Promise<bigint> {
+  return shardQuantity(chain, 'eth_getBalance', [address, 'latest'], signal)
+}
+
+export function shardGasPrice(chain: string, signal: AbortSignal): Promise<bigint> {
+  return shardQuantity(chain, 'eth_gasPrice', [], signal)
 }
 
 async function shardHead(path: string, chain: string, signal: AbortSignal) {

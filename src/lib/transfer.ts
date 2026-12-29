@@ -25,13 +25,12 @@ const hex = (value: bigint) => '0x' + value.toString(16)
 const word = (value: bigint) => value.toString(16).padStart(64, '0')
 const DESTINATION_GAS = 9000n
 
-async function readGasPrice(wallet: WalletProvider) {
-  return quantity(await wallet.request({ method: 'eth_gasPrice' }))
+export function destinationFeeAtGasPrice(gasPrice: bigint) {
+  return { gas: DESTINATION_GAS, gasPrice, fee: DESTINATION_GAS * gasPrice }
 }
 
 export async function estimateDestinationFee(wallet: WalletProvider) {
-  const gasPrice = await readGasPrice(wallet)
-  return { gas: DESTINATION_GAS, gasPrice, fee: DESTINATION_GAS * gasPrice }
+  return destinationFeeAtGasPrice(quantity(await wallet.request({ method: 'eth_gasPrice' })))
 }
 
 export async function switchSource(wallet: WalletProvider, source: string) {
