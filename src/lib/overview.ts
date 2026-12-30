@@ -1,3 +1,4 @@
+import { fetchShardJson } from './shard-json.ts'
 import { decodeChainId, isHash } from './root-rpc.ts'
 import { integer } from './format.ts'
 
@@ -38,34 +39,9 @@ export function interval(time: string, parent?: string) {
   return (BigInt(time) - BigInt(parent)) + ' sec'
 }
 
-async function json(path: string, signal: AbortSignal, body?: object) {
-  const response = await fetch(path, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  })
-  if (!response.ok) throw new Error('Shard data unavailable')
-  return response.json()
-}
-
-async function shardQuantity(chain: string, method: string, params: string[], signal: AbortSignal): Promise<bigint> {
-  const { result } = await json('/shards/' + chain + '/rpc', signal, {
-    jsonrpc: '2.0', id: 1, method, params,
-  })
-  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Invalid shard RPC response')
-  return BigInt(result)
-}
-
-export function shardBalance(chain: string, address: string, signal: AbortSignal): Promise<bigint> {
-  return shardQuantity(chain, 'eth_getBalance', [address, 'latest'], signal)
-}
-
-export function shardGasPrice(chain: string, signal: AbortSignal): Promise<bigint> {
-  return shardQuantity(chain, 'eth_gasPrice', [], signal)
-}
-
 async function shardHead(path: string, chain: string, signal: AbortSignal) {
   const header = async (method: string, selector: string) => {
-    const { result } = await json(path + '/rpc', signal, { jsonrpc: '2.0', id: 1, method, params: [selector] })
+    const { result } = await fetchShardJson(path + '/rpc', signal, { jsonrpc: '2.0', id: 1, method, params: [selector] })
     if (!result || decodeChainId(result.extraData) !== chain || !isHash(result.mixHash) ||
         !/^0x[0-9a-f]{40}$/i.test(result.miner)) throw new Error('Invalid shard header')
     return result
@@ -88,7 +64,7 @@ export async function shardStats(chain: string, signal: AbortSignal) {
   const path = '/shards/' + chain
   const [head, pending] = await Promise.all([
     shardHead(path, chain, signal).catch(() => null),
-    json(path + '/pending', signal).then(page => String(page.items.length) + (page.next_page_params ? '+' : '')).catch(() => '—'),
+    fetchShardJson(path + '/pending', signal).then(page => String(page.items.length) + (page.next_page_params ? '+' : '')).catch(() => '—'),
   ])
   return { head, pending }
 }

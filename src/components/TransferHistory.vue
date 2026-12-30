@@ -1,31 +1,794 @@
+<script lang="ts">
+import { computed, ref, shallowReactive, watch, type Ref } from 'vue'
+import { AbiCoder, encodeRlp, id, keccak256, toBeHex, zeroPadValue } from 'ethers'
+import { decodeChainId, isHash, rootRpc, type RootBlock, type RootRpc } from '../lib/root-rpc.ts'
+
+const HISTORY_SECONDS = 3 * 24 * 60 * 60
+const LOG_RANGE = 16_384n
+const ROOT_SCAN_SIZE = 10
+const INTERVAL_SAMPLE_BLOCKS = 2048n
+const SENT_MESSAGE = id('SentMessage(uint256,address,address,uint256,uint256,uint64,bool,bytes)')
+const ABI = AbiCoder.defaultAbiCoder()
+const ZERO_HASH = '0x' + '0'.repeat(64)
+const ADDRESS = /^0x[\da-f]{40}$/i
+const ADDRESS_TOPIC = /^0x0{24}[\da-f]{40}$/i
+
+export interface Transfer {
+  source: string
+  destination: string
+  hash: string
+  from: string
+  to: string
+  amount: string
+  timestamp: number
+}
+
+interface BlockPosition {
+  height: bigint
+  hash: string
+}
+
+interface ShardHeader extends BlockPosition {
+  timestamp: number
+  previousRoot: string
+}
+
+interface Receipt {
+  block: BlockPosition
+  successful: boolean
+}
+
+interface OutboxMessage extends Transfer {
+  origin: ShardHeader
+  logIndex: bigint
+  depositHash: string
+}
+
+interface ShardHistory {
+  tip: BlockPosition
+  since: number
+  messages: OutboxMessage[]
+  reorganized?: boolean
+}
+
+interface RootProgress {
+  block: BlockPosition
+  included: boolean
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid shard RPC response')
+  return value as Record<string, unknown>
+}
+
+function rpcHash(value: unknown): string {
+  if (typeof value !== 'string' || !isHash(value)) throw new Error('Invalid hash in shard RPC response')
+  return value.toLowerCase()
+}
+
+function quantity(value: unknown): bigint {
+  if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][\da-f]*)$/i.test(value)) {
+    throw new Error('Invalid quantity in shard RPC response')
+  }
+  return BigInt(value)
+}
+
+const hex = (height: bigint) => '0x' + height.toString(16)
+const rlpInteger = (value: bigint) => value === 0n ? '0x' : toBeHex(value)
+
+async function rpc(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<unknown> {
+  const response = await fetch('/shards/' + chain + '/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
+  })
+  if (!response.ok) throw new Error('Shard RPC is unavailable')
+  const reply = object(await response.json())
+  if (reply.id !== 1 || reply.jsonrpc !== '2.0' || reply.error || !Object.hasOwn(reply, 'result')) {
+    throw new Error('Shard RPC could not complete the request')
+  }
+  return reply.result
+}
+
+async function header(chain: string, height: bigint | 'latest', signal: AbortSignal): Promise<ShardHeader | null> {
+  const result = await rpc(chain, 'eth_getHeaderByNumber', [height === 'latest' ? height : hex(height)], signal)
+  if (result === null) return null
+  const { number, hash, timestamp, extraData } = object(result)
+  const blockHeight = quantity(number)
+  if ((height !== 'latest' && height !== blockHeight) || typeof extraData !== 'string' || decodeChainId(extraData) !== chain) {
+    throw new Error('Unexpected shard header')
+  }
+  const time = Number(quantity(timestamp))
+  if (!Number.isSafeInteger(time)) throw new Error('Invalid shard block timestamp')
+  return { height: blockHeight, hash: rpcHash(hash), timestamp: time, previousRoot: ('0x' + extraData.slice(74, 138)).toLowerCase() }
+}
+
+async function receipt(chain: string, hash: string, signal: AbortSignal) {
+  const result = await rpc(chain, 'eth_getTransactionReceipt', [hash], signal)
+  if (result === null) return null
+  const { transactionHash, blockHash, blockNumber, status, logs, type } = object(result)
+  if (rpcHash(transactionHash) !== hash || !Array.isArray(logs) || (status !== '0x0' && status !== '0x1')) {
+    throw new Error('Unexpected shard receipt')
+  }
+  return { block: { hash: rpcHash(blockHash), height: quantity(blockNumber) }, successful: status === '0x1', logs, type }
+}
+
+function outboxLog(raw: unknown, outbox: string) {
+  const log = object(raw)
+  if (typeof log.address !== 'string' || log.address.toLowerCase() !== outbox ||
+      !Array.isArray(log.topics) || log.topics[0]?.toLowerCase() !== SENT_MESSAGE) return null
+
+  const [, destination, from, to] = log.topics
+  if (log.removed === true) return null
+  if (log.topics.length !== 4 || typeof destination !== 'string' || !isHash(destination) ||
+      typeof from !== 'string' || typeof to !== 'string' || !ADDRESS_TOPIC.test(from) || !ADDRESS_TOPIC.test(to) ||
+      typeof log.data !== 'string') throw new Error('Invalid outbox event')
+
+  const [amount, gasPrice, gasLimit, isMove, data] = ABI.decode(['uint256', 'uint256', 'uint64', 'bool', 'bytes'], log.data)
+  return {
+    destination: BigInt(destination).toString(), from: ('0x' + from.slice(26)).toLowerCase(),
+    to: ('0x' + to.slice(26)).toLowerCase(), amount: amount as bigint, gasPrice: gasPrice as bigint,
+    gasLimit: gasLimit as bigint, isMove: isMove as boolean, data: data as string,
+    hash: rpcHash(log.transactionHash), blockHash: rpcHash(log.blockHash), height: quantity(log.blockNumber),
+    logIndex: quantity(log.logIndex),
+  }
+}
+
+function message(source: string, log: NonNullable<ReturnType<typeof outboxLog>>, origin: ShardHeader): OutboxMessage {
+  if (origin.hash !== log.blockHash || origin.height !== log.height) throw new Error('The source shard reorganized')
+  // QKC DepositTx v0 uses the original block-wide log index and the gas price in the event.
+  const deposit = encodeRlp([
+    '0x', origin.hash, rlpInteger(log.logIndex), log.from, log.to, rlpInteger(log.amount),
+    rlpInteger(log.gasPrice), rlpInteger(log.gasLimit), log.isMove ? '0x01' : '0x', log.data,
+  ])
+  return {
+    source, destination: log.destination, hash: log.hash, from: log.from, to: log.to, amount: log.amount.toString(),
+    timestamp: origin.timestamp, origin, logIndex: log.logIndex, depositHash: keccak256('0x7e' + deposit.slice(2)),
+  }
+}
+
+const transactionKey = (transfer: Transfer): string => transfer.source + ':' + transfer.hash
+const messageKey = (event: OutboxMessage): string => event.source + ':' + event.origin.hash + ':' + event.logIndex
+
+async function submittedMessage(transfer: Transfer, outbox: string, signal: AbortSignal) {
+  const result = await receipt(transfer.source, transfer.hash, signal)
+  if (!result) return null
+  if (!result.successful) return { failed: true } as const
+  const log = result.logs.map(raw => outboxLog(raw, outbox)).find(event => event && event.hash === transfer.hash &&
+    event.from === transfer.from && event.to === transfer.to && event.destination === transfer.destination &&
+    event.amount.toString() === transfer.amount)
+  if (!log) return { failed: true } as const
+  const origin = await header(transfer.source, result.block.height, signal)
+  if (!origin || origin.hash !== result.block.hash) return null
+  return { message: message(transfer.source, log, origin) } as const
+}
+
+async function firstBlockSince(chain: string, tip: ShardHeader, since: number, signal: AbortSignal): Promise<bigint> {
+  if (tip.timestamp <= since) return tip.timestamp === since ? tip.height : tip.height + 1n
+  const sampleHeight = tip.height > INTERVAL_SAMPLE_BLOCKS ? tip.height - INTERVAL_SAMPLE_BLOCKS : 0n
+  const sample = sampleHeight === tip.height ? tip : await header(chain, sampleHeight, signal)
+  const elapsed = sample ? tip.timestamp - sample.timestamp : 0
+  // Leave a buffer around the estimated start and keep the exact time filter on returned events.
+  const paddedWindow = (tip.timestamp - since) * 7 / 6
+  const blocks = elapsed > 0
+    ? BigInt(Math.ceil(paddedWindow * Number(tip.height - sampleHeight) / elapsed))
+    : BigInt(Math.ceil(paddedWindow / 10))
+  const guess = tip.height > blocks ? tip.height - blocks : 0n
+  const boundary = sample?.height === guess ? sample : await header(chain, guess, signal)
+  if (boundary && boundary.timestamp <= since && since - boundary.timestamp <= HISTORY_SECONDS / 2) return guess
+  if (guess === 0n && boundary && boundary.timestamp > since) return 0n
+
+  // Fall back to a timestamp search when the shard's block production changed sharply.
+  let first = boundary && boundary.timestamp < since ? guess : 0n
+  let last = boundary && boundary.timestamp >= since ? guess : tip.height
+  while (first < last) {
+    const middle = (first + last) / 2n
+    const block = await header(chain, middle, signal)
+    if (!block) throw new Error('A shard block is unavailable')
+    if (block.timestamp < since) first = middle + 1n
+    else last = middle
+  }
+  return first
+}
+
+export async function scanShardHistory(chain: string, account: string, outbox: string, since: number,
+  previous: ShardHistory | undefined, signal: AbortSignal): Promise<ShardHistory> {
+  const tip = await header(chain, 'latest', signal)
+  if (!tip) throw new Error('The shard head is unavailable')
+  const checkpoint = previous && previous.tip.height <= tip.height
+    ? previous.tip.height === tip.height ? tip : await header(chain, previous.tip.height, signal)
+    : null
+  if (previous && previous.tip.height <= tip.height && !checkpoint) throw new Error('The shard checkpoint is temporarily unavailable')
+  const reorganized = !!previous && checkpoint?.hash !== previous.tip.hash
+  const resume = previous && !reorganized && since >= previous.since ? previous : undefined
+  const messages = new Map(resume?.messages.filter(event => event.timestamp >= since).map(event => [messageKey(event), event]))
+  const first = resume && checkpoint && (checkpoint.timestamp >= since || checkpoint.height === tip.height)
+    ? resume.tip.height + 1n : await firstBlockSince(chain, tip, since, signal)
+  const topic = zeroPadValue(account, 32)
+
+  for (let end = tip.height; end >= first; end -= LOG_RANGE) {
+    const start = end - LOG_RANGE + 1n
+    const filter = { address: outbox, fromBlock: hex(start < first ? first : start), toBlock: hex(end) }
+    const results = await Promise.all([
+      rpc(chain, 'eth_getLogs', [{ ...filter, topics: [SENT_MESSAGE, null, topic] }], signal),
+      rpc(chain, 'eth_getLogs', [{ ...filter, topics: [SENT_MESSAGE, null, null, topic] }], signal),
+    ])
+    const headers = new Map([[tip.height, tip]])
+    for (const response of results) {
+      if (!Array.isArray(response)) throw new Error('Invalid outbox logs')
+      for (const raw of response) {
+        const log = outboxLog(raw, outbox)
+        if (!log || (log.from !== account && log.to !== account)) continue
+        let origin = headers.get(log.height)
+        if (!origin) {
+          origin = await header(chain, log.height, signal) ?? undefined
+          if (!origin) throw new Error('An outbox event is missing its source block')
+          headers.set(log.height, origin)
+        }
+        const event = message(chain, log, origin)
+        if (event.timestamp >= since) messages.set(messageKey(event), event)
+      }
+    }
+  }
+  if (first <= tip.height && (await header(chain, tip.height, signal))?.hash !== tip.hash) {
+    throw new Error('The shard history changed during the scan')
+  }
+  return { tip, since, messages: [...messages.values()], reorganized }
+}
+
+export async function isCanonicalSource(event: OutboxMessage, signal: AbortSignal): Promise<boolean> {
+  const block = await header(event.source, event.origin.height, signal)
+  if (!block) throw new Error('The source block is temporarily unavailable')
+  return block.hash === event.origin.hash
+}
+
+type RootReader = Pick<RootRpc, 'block' | 'latest' | 'page'>
+
+function shareRead<Key, Result>(cache: Map<Key, Promise<Result>>, key: Key, read: () => Promise<Result>): Promise<Result> {
+  const previous = cache.get(key)
+  if (previous) return previous
+  const current = read()
+  cache.set(key, current)
+  return current
+}
+
+function historyCutoff() {
+  return Math.floor(Date.now() / 1000) - HISTORY_SECONDS
+}
+
+export function shareRootReads(client: RootReader = rootRpc) {
+  const blocks = new Map<string, ReturnType<RootReader['block']>>()
+  const pages = new Map<string, ReturnType<RootReader['page']>>()
+  let head: ReturnType<RootReader['latest']> | undefined
+  const reader: RootReader = {
+    block: (selector, signal) => shareRead(blocks, selector, () => client.block(selector, signal)),
+    latest: signal => head ??= client.latest(signal),
+    page: (from, count, signal) => shareRead(pages, from + ':' + count, () => client.page(from, count, signal)),
+  }
+  const confirmations = new Map<string, Promise<{ canonical: boolean; root?: RootProgress }>>()
+  function confirmation(event: OutboxMessage, cursor: RootProgress | undefined, signal: AbortSignal) {
+    return shareRead(confirmations, event.source + ':' + event.origin.hash, async () => {
+      const canonical = await isCanonicalSource(event, signal)
+      const root = canonical && event.timestamp >= historyCutoff()
+        ? await rootProgress(event, cursor, signal, reader) : undefined
+      return { canonical, root }
+    })
+  }
+  return { ...reader, confirmation }
+}
+
+export async function rootProgress(event: OutboxMessage, previous: RootProgress | undefined,
+  signal: AbortSignal, rpcClient: RootReader = rootRpc): Promise<RootProgress | undefined> {
+  let anchor: BlockPosition | undefined
+  if (previous) {
+    const canonical = await rpcClient.block(previous.block.height.toString(), signal)
+    if (canonical?.hash.toLowerCase() === previous.block.hash) {
+      if (previous.included) return previous
+      anchor = previous.block
+    }
+  }
+  if (!anchor && event.origin.previousRoot !== ZERO_HASH) {
+    const observed = await rpcClient.block(event.origin.previousRoot, signal)
+    if (!observed) return undefined
+    anchor = { height: BigInt(observed.number), hash: event.origin.previousRoot }
+  }
+  const head = await rpcClient.latest(signal)
+  if (!head) return undefined
+  const first = anchor ? anchor.height + 1n : 0n
+  const available = BigInt(head.number) - first + 1n
+  if (available <= 0n) {
+    return anchor?.hash === head.hash.toLowerCase() ? { block: anchor, included: false } : undefined
+  }
+  const includesSource = (block: RootBlock) => block.shardBlockHeaders.some(shard =>
+    shard.hash.toLowerCase() === event.origin.hash && decodeChainId(shard.extraData) === event.source)
+
+  const next = await rpcClient.block(first.toString(), signal)
+  if (!next) throw new Error('The next root block is temporarily unavailable')
+  // A canonical child verifies the anchor without requesting the anchor again by height.
+  if (anchor && next.parentHash.toLowerCase() !== anchor.hash) return undefined
+  const included = includesSource(next)
+  if (included || available === 1n) return { block: { height: first, hash: next.hash.toLowerCase() }, included }
+
+  const count = Number(available < BigInt(ROOT_SCAN_SIZE) ? available : BigInt(ROOT_SCAN_SIZE)) - 1
+  const blocks = (await rpcClient.page(first + BigInt(count), count, signal)).slice().reverse()
+  if (blocks[0]?.parentHash.toLowerCase() !== next.hash.toLowerCase()) return undefined
+  const matching = blocks.find(includesSource)
+  const block = matching ?? blocks[blocks.length - 1]
+  return { block: { height: BigInt(block.number), hash: block.hash.toLowerCase() }, included: !!matching }
+}
+
+async function destinationReceipt(event: OutboxMessage, signal: AbortSignal): Promise<Receipt | null> {
+  const result = await receipt(event.destination, event.depositHash, signal)
+  if (!result) return null
+  if (result.type !== '0x7e') throw new Error('Unexpected deposit receipt type')
+  return { block: result.block, successful: result.successful }
+}
+
+function parseTransfer(value: unknown, chains: ReadonlySet<string>): Transfer | null {
+  if (!value || typeof value !== 'object') return null
+  const { source, destination, hash, from, to, amount, timestamp } = value as Partial<Transfer>
+  if (typeof source !== 'string' || typeof destination !== 'string' || source === destination ||
+      !chains.has(source) || !chains.has(destination) || typeof hash !== 'string' || !isHash(hash) ||
+      typeof from !== 'string' || !ADDRESS.test(from) || typeof to !== 'string' || !ADDRESS.test(to) ||
+      typeof amount !== 'string' || !/^\d{1,78}$/.test(amount) || BigInt(amount) >= 2n ** 256n ||
+      typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp) || timestamp < 0) return null
+  return { source, destination, hash: hash.toLowerCase(), from: from.toLowerCase(), to: to.toLowerCase(), amount, timestamp }
+}
+
+function readSubmission(raw: string, account: string, chains: ReadonlySet<string>): Transfer | null {
+  try {
+    const transfer = parseTransfer(JSON.parse(raw), chains)
+    return transfer?.from === account ? transfer : null
+  } catch {
+    return null
+  }
+}
+
+export interface TransferRow {
+  id: string
+  transfer: Transfer
+  message?: OutboxMessage
+  root?: BlockPosition
+  destination?: Receipt
+  sourceFailed?: boolean
+  checking?: boolean
+  updateError?: boolean
+}
+
+function isBlock(value: BlockPosition | undefined): value is BlockPosition {
+  return !!value && typeof value.height === 'bigint' && typeof value.hash === 'string' && isHash(value.hash)
+}
+
+function readCache(key: string): unknown {
+  const raw = sessionStorage.getItem(key)
+  if (!raw) return undefined
+  try {
+    return JSON.parse(raw, (field, value: unknown) =>
+      (field === 'height' || field === 'logIndex') && typeof value === 'string' && /^\d{1,78}$/.test(value)
+        ? BigInt(value) : value)
+  } catch {
+    return undefined
+  }
+}
+
+function writeCache(key: string, data: unknown) {
+  try {
+    const encoded = JSON.stringify(data, (_field, value: unknown) => typeof value === 'bigint' ? value.toString() : value)
+    if (encoded !== sessionStorage.getItem(key)) sessionStorage.setItem(key, encoded)
+  } catch {
+    // A blocked or full browser store must not interrupt on-chain tracking.
+  }
+}
+
+function isMessage(value: OutboxMessage | undefined): value is OutboxMessage {
+  return !!value && isBlock(value.origin) && typeof value.origin.previousRoot === 'string' &&
+    isHash(value.origin.previousRoot) && typeof value.logIndex === 'bigint' &&
+    typeof value.depositHash === 'string' && isHash(value.depositHash)
+}
+
+function parseRow(entry: unknown, account: string, chains: ReadonlySet<string>): TransferRow | undefined {
+  if (!entry || typeof entry !== 'object') return
+  const { id, transfer: rawTransfer, message, root, destination, sourceFailed, checking, updateError } = entry as Partial<TransferRow>
+  const transfer = parseTransfer(rawTransfer, chains)
+  if (!transfer || (transfer.from !== account && transfer.to !== account) || typeof id !== 'string') return
+  if (message && !isMessage(message)) return
+  const event = message ? { ...message, ...transfer } : undefined
+  if (id !== transactionKey(transfer) && (!event || id !== messageKey(event))) return
+  if (root && (!event || !isBlock(root))) return
+  if (destination && (!root || !isBlock(destination.block) || typeof destination.successful !== 'boolean')) return
+  return {
+    id, transfer, message: event, root, destination,
+    sourceFailed: sourceFailed === true, checking: checking === true, updateError: updateError === true,
+  }
+}
+
+function saveHistoryRow(key: string, row: TransferRow) {
+  writeCache(key + ':row:' + row.id, row)
+}
+
+function removeHistoryRow(key: string, id: string) {
+  try { sessionStorage.removeItem(key + ':row:' + id) } catch { /* Storage may be unavailable. */ }
+}
+
+function loadHistoryRows(key: string, account: string, chains: ReadonlySet<string>, since: number) {
+  const rows = new Map<string, TransferRow>()
+  try {
+    const keys = Object.keys(sessionStorage)
+    const prefix = key + ':row:'
+    for (const stored of keys.filter(name => name.startsWith(prefix))) {
+      try {
+        const row = parseRow(readCache(stored), account, chains)
+        if (row && stored === prefix + row.id && row.transfer.timestamp >= since) rows.set(row.id, row)
+        else sessionStorage.removeItem(stored)
+      } catch { /* Other records can still be restored. */ }
+    }
+    // Migrate earlier session snapshots and submitted hashes without replacing newer rows.
+    for (const stored of keys.filter(name => name === key || name.startsWith(key + ':submission:')).sort()) {
+      const rowsToMigrate: TransferRow[] = []
+      if (stored === key) {
+        const snapshot = readCache(key)
+        if (Array.isArray(snapshot)) {
+          for (const entry of snapshot) {
+            const row = parseRow(entry, account, chains)
+            if (row) rowsToMigrate.push(row)
+          }
+        }
+      } else {
+        const transfer = readSubmission(sessionStorage.getItem(stored) ?? '', account, chains)
+        if (transfer) rowsToMigrate.push({ id: transactionKey(transfer), transfer })
+      }
+      let migrated = true
+      for (const row of rowsToMigrate) {
+        if (row.transfer.timestamp < since) continue
+        if (!rows.has(row.id)) {
+          rows.set(row.id, row)
+          saveHistoryRow(key, row)
+        }
+        if (!sessionStorage.getItem(prefix + row.id)) migrated = false
+      }
+      if (migrated) sessionStorage.removeItem(stored)
+    }
+  } catch { /* On-chain discovery works independently of session storage. */ }
+  return rows
+}
+
+function loadShardCheckpoint(key: string, account: string, chain: string, chains: ReadonlySet<string>): ShardHistory | undefined {
+  try {
+    const data = readCache(key)
+    if (!data || typeof data !== 'object') return undefined
+    const { tip, since, messages: entries } = data as Partial<ShardHistory>
+    if (!isBlock(tip) || typeof since !== 'number' || !Number.isSafeInteger(since) || !Array.isArray(entries)) return undefined
+    const messages: OutboxMessage[] = []
+    for (const entry of entries) {
+      const transfer = parseTransfer(entry, chains)
+      if (!isMessage(entry) || !transfer || transfer.source !== chain || entry.origin.height > tip.height ||
+          (transfer.to !== account && transfer.from !== account)) return undefined
+      messages.push({ ...entry, ...transfer })
+    }
+    return { tip, since, messages }
+  } catch {
+    return undefined
+  }
+}
+
+function saveShardCheckpoint(key: string, scan: ShardHistory) {
+  writeCache(key, { tip: scan.tip, since: scan.since, messages: scan.messages })
+}
+
+const STATUS_INTERVAL = 12_000
+const HISTORY_INTERVAL = 40_000
+const PARALLEL_REQUESTS = 4
+
+export function transferStatus(row: TransferRow): string {
+  if (row.sourceFailed) return 'Source transaction failed'
+  if (row.updateError && !row.message) return 'Status unavailable'
+  if (row.checking) return 'Checking confirmations'
+  if (!row.message) return 'Waiting for source shard'
+  if (!row.root) return 'Waiting for root chain'
+  if (row.destination) return row.destination.successful ? 'Received' : 'Destination transfer failed'
+  return 'Waiting for destination shard'
+}
+
+async function eachConcurrent<T>(items: T[], signal: AbortSignal, action: (item: T) => Promise<void>) {
+  let index = 0
+  await Promise.all(Array.from({ length: Math.min(items.length, PARALLEL_REQUESTS) }, async () => {
+    while (index < items.length && !signal.aborted) await action(items[index++])
+  }))
+}
+
+function isSameSubmission(event: OutboxMessage, transfer: Transfer) {
+  return event.from === transfer.from && event.to === transfer.to &&
+    event.destination === transfer.destination && event.amount === transfer.amount
+}
+
+function statusInterval(timestamp: number, now: number) {
+  const age = now - timestamp * 1000
+  if (age >= 10 * 60_000) return 60_000
+  if (age >= 2 * 60_000) return 30_000
+  return STATUS_INTERVAL
+}
+
+export function useTransferHistory(account: Ref<string>, network: string, chains: string[], outbox?: string) {
+  const chainSet = new Set(chains)
+  const contract = outbox?.toLowerCase() ?? ''
+  const cutoff = ref(historyCutoff())
+  const records = shallowReactive(new Map<string, TransferRow>())
+  const visibleDuringLoad = shallowReactive(new Set<string>())
+  const loading = ref(false)
+  const historyError = ref(false)
+  const submissions = new Map<string, Transfer>()
+  let refreshStatuses: (() => void) | undefined
+  const storageKey = (address: string) => 'qkc-xshard-history-v1:' + network + ':' + contract + ':' + address
+
+  // Earlier versions kept submitted hashes after the tab session ended.
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('qkc-xshard-v1:')) localStorage.removeItem(key)
+    }
+  } catch {
+    // Browser storage can be disabled.
+  }
+  const rows = computed(() => [...records.values()]
+    .filter(row => row.transfer.timestamp >= cutoff.value && (!loading.value || visibleDuringLoad.has(row.id)))
+    .sort((a, b) => b.transfer.timestamp - a.transfer.timestamp))
+
+  function remember(transfer: Transfer) {
+    if (transfer.timestamp < historyCutoff()) return
+    const id = transactionKey(transfer)
+    const key = storageKey(transfer.from)
+    const active = account.value.toLowerCase() === transfer.from && !!refreshStatuses
+    const existing = active ? records : loadHistoryRows(key, transfer.from, chainSet, historyCutoff())
+    // A scan can discover the event before the wallet returns its transaction hash.
+    const discovered = [...existing.values()].find(row => row.message && transactionKey(row.transfer) === id &&
+      isSameSubmission(row.message, transfer))
+    const previous = discovered ?? existing.get(id)
+    const row = previous ? { ...previous, id } : { id, transfer }
+    submissions.set(key + ':' + id, transfer)
+    saveHistoryRow(key, row)
+    if (discovered && discovered.id !== id) {
+      removeHistoryRow(key, discovered.id)
+      existing.delete(discovered.id)
+    }
+    if (active) {
+      visibleDuringLoad.add(id)
+      records.set(id, row)
+      refreshStatuses?.()
+    }
+  }
+
+  watch(() => account.value.toLowerCase(), (address, _previous, onCleanup) => {
+    records.clear()
+    visibleDuringLoad.clear()
+    loading.value = false
+    historyError.value = false
+    cutoff.value = historyCutoff()
+    if (!address || !contract) return
+    loading.value = true
+    const key = storageKey(address)
+    const checkpointKey = (chain: string) => key + ':checkpoint:' + chain
+    const history = new Map<string, ShardHistory>()
+    const checkedAt = new Map<string, number>()
+    const rootCursors = new Map<string, RootProgress>()
+    const controller = new AbortController()
+    const { signal } = controller
+    let historyTimer: ReturnType<typeof setTimeout>
+    let statusTimer: ReturnType<typeof setTimeout>
+    let refreshing = false
+    let runAgain = false
+    let firstScanFinished = false
+
+    function commit(row: TransferRow) {
+      saveHistoryRow(key, row)
+      records.set(row.id, row)
+      return row
+    }
+
+    function remove(id: string) {
+      removeHistoryRow(key, id)
+      records.delete(id)
+      visibleDuringLoad.delete(id)
+      checkedAt.delete(id)
+      rootCursors.delete(id)
+    }
+
+    for (const [id, row] of loadHistoryRows(key, address, chainSet, cutoff.value)) records.set(id, row)
+    for (const [stored, transfer] of submissions) {
+      const id = transactionKey(transfer)
+      if (transfer.timestamp < cutoff.value) submissions.delete(stored)
+      else if (stored === key + ':' + id && !records.has(id)) commit({ id, transfer })
+    }
+    for (const id of records.keys()) visibleDuringLoad.add(id)
+    for (const chain of chains) {
+      const checkpoint = loadShardCheckpoint(checkpointKey(chain), address, chain, chainSet)
+      if (checkpoint) history.set(chain, checkpoint)
+    }
+
+    function acceptEvent(event: OutboxMessage) {
+      if (event.timestamp < cutoff.value || !chainSet.has(event.destination)) return
+      const local = records.get(transactionKey(event))
+      const id = local && isSameSubmission(event, local.transfer) ? local.id : messageKey(event)
+      const previous = records.get(id)
+      if (previous?.destination?.successful || (previous?.message && messageKey(previous.message) === messageKey(event))) return
+      checkedAt.delete(id)
+      rootCursors.delete(id)
+      return commit({ id, transfer: event, message: event })
+    }
+
+    // A checkpoint may contain a discovery made just before the tab was refreshed.
+    for (const shard of history.values()) {
+      for (const event of shard.messages) acceptEvent(event)
+    }
+
+    function reconcileReorg(chain: string, scan: ShardHistory) {
+      const canonicalEvents = new Set(scan.messages.map(messageKey))
+      for (const row of [...records.values()]) {
+        if (row.destination?.successful) continue
+        if (row.transfer.source === chain &&
+            (row.sourceFailed || (row.message && !canonicalEvents.has(messageKey(row.message))))) {
+          remove(row.id)
+          if (row.id === transactionKey(row.transfer)) commit({ id: row.id, transfer: row.transfer })
+        } else if (row.transfer.destination === chain && row.message) {
+          checkedAt.delete(row.id)
+          // Replacing the row also invalidates any receipt read that started on the old fork.
+          if (row.destination) commit({ ...row, destination: undefined, updateError: false })
+          else records.set(row.id, { ...row })
+        }
+      }
+    }
+
+    const pending = (row: TransferRow) => row.transfer.timestamp >= cutoff.value && !row.sourceFailed && !row.destination
+
+    async function checkStatuses() {
+      refreshing = true
+      runAgain = false
+      const publish = firstScanFinished
+      cutoff.value = historyCutoff()
+      const roots = shareRootReads()
+
+      async function refreshRow(initial: TransferRow) {
+        let row = initial
+        const current = () => !signal.aborted && records.get(row.id) === row && row.transfer.timestamp >= historyCutoff()
+        const now = Date.now()
+        const last = checkedAt.get(row.id)
+        if (!current() || (last !== undefined && now - last < statusInterval(row.transfer.timestamp, now))) return
+        checkedAt.set(row.id, now)
+        try {
+          if (!row.message) {
+            const outcome = await submittedMessage(row.transfer, contract, signal)
+            if (!current()) return
+            if (!outcome?.message) {
+              if (outcome?.failed || row.updateError) commit({ ...row, sourceFailed: outcome?.failed, updateError: false })
+              return
+            }
+            row = commit({ ...row, message: outcome.message, transfer: outcome.message, updateError: false })
+          }
+          const event = row.message!
+          const knownRoot = row.root
+          // For newly discovered history, overlap the first receipt read with root discovery.
+          const early = !knownRoot && last === undefined && row.id === messageKey(event)
+            ? Promise.allSettled([destinationReceipt(event, signal)]) : undefined
+          if (!knownRoot) {
+            const { canonical, root } = await roots.confirmation(event, rootCursors.get(row.id), signal)
+            if (!current()) return
+            if (!canonical) {
+              remove(row.id)
+              if (row.id === transactionKey(event)) commit({ id: row.id, transfer: row.transfer })
+              return
+            }
+            if (root) rootCursors.set(row.id, root)
+            if (root?.included) row = commit({ ...row, root: root.block, checking: false, updateError: false })
+          }
+
+          const result = early ? (await early)[0] : undefined
+          if (!current()) return
+          if (result?.status === 'rejected') throw result.reason
+          const receipt = result ? result.value : row.root ? await destinationReceipt(event, signal) : null
+          if (!current()) return
+          if (receipt && knownRoot) {
+            const block = await roots.block(knownRoot.height.toString(), signal)
+            if (!current()) return
+            if (!block) throw new Error('Root block temporarily unavailable')
+            if (block.hash.toLowerCase() !== knownRoot.hash) {
+              rootCursors.delete(row.id)
+              commit({ ...row, root: undefined, checking: true, updateError: false })
+              return
+            }
+          }
+          const checking = !row.root && (!!receipt || !!row.checking)
+          if (receipt && row.root) commit({ ...row, destination: receipt, checking: false, updateError: false })
+          else if (row.updateError || checking !== !!row.checking) commit({ ...row, checking, updateError: false })
+        } catch {
+          if (current() && !row.updateError) commit({ ...row, updateError: true })
+        }
+      }
+
+      try {
+        await eachConcurrent([...records.values()].filter(pending), signal, refreshRow)
+      } finally {
+        refreshing = false
+        if (!signal.aborted) {
+          if (publish) loading.value = false
+          if (runAgain || [...records.values()].some(pending)) statusTimer = setTimeout(requestStatuses, runAgain ? 0 : STATUS_INTERVAL)
+        }
+      }
+    }
+
+    function requestStatuses() {
+      if (signal.aborted) return
+      if (refreshing) {
+        runAgain = true
+        return
+      }
+      clearTimeout(statusTimer)
+      void checkStatuses()
+    }
+
+    async function scanHistory() {
+      const since = historyCutoff()
+      cutoff.value = since
+      for (const row of records.values()) {
+        if (row.transfer.timestamp < since) remove(row.id)
+      }
+      let failed = false
+      await eachConcurrent(chains, signal, async chain => {
+        try {
+          const scan = await scanShardHistory(chain, address, contract, since, history.get(chain), signal)
+          if (signal.aborted) return
+          if (scan.reorganized) reconcileReorg(chain, scan)
+          let discovered = false
+          for (const event of scan.messages) {
+            if (acceptEvent(event)) discovered = true
+          }
+          history.set(chain, scan)
+          saveShardCheckpoint(checkpointKey(chain), scan)
+          if (!firstScanFinished && !refreshing && discovered) requestStatuses()
+        } catch {
+          failed = true
+        }
+      })
+      if (signal.aborted) return
+      firstScanFinished = true
+      historyError.value = failed
+      requestStatuses()
+      historyTimer = setTimeout(scanHistory, HISTORY_INTERVAL)
+    }
+
+    refreshStatuses = requestStatuses
+    onCleanup(() => {
+      controller.abort()
+      clearTimeout(historyTimer)
+      clearTimeout(statusTimer)
+      refreshStatuses = undefined
+    })
+    void scanHistory()
+  }, { immediate: true, flush: 'sync' })
+
+  return { rows, loading, historyError, remember }
+}
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { transferStatus } from '../composables/transfer-history.ts'
-import type { TransferRow } from '../lib/transfer-history-cache.ts'
+import { nextTick, toRef, useTemplateRef } from 'vue'
+import { getConfig } from '../config.ts'
 import { age, qkcAmount, timestamp } from '../lib/format.ts'
 import Icon from './Icon.vue'
+import TransferDetails from './TransferDetails.vue'
 
-const props = defineProps<{
-  account: string
-  rows: TransferRow[]
-  walletChecking: boolean
-  loading: boolean
-  historyError: boolean
-  shards: { chainId: string; name: string; explorerUrl: string }[]
-}>()
+const props = defineProps<{ account: string; walletChecking: boolean }>()
+const { network, shards, xShardOutboxAddress } = getConfig()
+const { rows, loading, historyError, remember } = useTransferHistory(
+  toRef(props, 'account'), network, shards.map(shard => shard.chainId), xShardOutboxAddress,
+)
+defineExpose({ remember })
+
 const dialog = useTemplateRef<HTMLDialogElement>('dialog')
 const backButton = useTemplateRef<HTMLButtonElement>('backButton')
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const historyOpened = ref(false)
 const selectedId = ref('')
-const selected = computed(() => props.rows.find(row => row.id === selectedId.value))
-const initialLoading = computed(() => props.walletChecking || props.loading)
-const findShard = (chain: string) => props.shards.find(shard => shard.chainId === chain)
-const shardName = (chain: string) => findShard(chain)?.name ?? 'Shard ' + chain
-const txUrl = (chain: string, hash: string) => {
-  const shard = findShard(chain)
-  return shard ? shard.explorerUrl + '/tx/' + hash : undefined
-}
+const selected = computed(() => rows.value.find(row => row.id === selectedId.value))
+const initialLoading = computed(() => props.walletChecking || loading.value)
 const failed = (row: TransferRow) => row.sourceFailed || row.destination?.successful === false
 const tone = (row: TransferRow) => failed(row) ? 'failed' : row.destination?.successful ? 'done' : 'waiting'
 const statusIcon = (row: TransferRow) => failed(row) ? 'close'
@@ -70,52 +833,6 @@ watch(() => props.account.toLowerCase(), () => {
 watch(selected, row => {
   if (!row && selectedId.value) void backToHistory()
 })
-
-const stepStatus = {
-  done: 'Completed',
-  current: 'Waiting for confirmation',
-  pending: 'Waiting for the previous step',
-  failed: 'Failed',
-}
-
-interface TransferStep {
-  title: string
-  state: keyof typeof stepStatus
-  chain?: string
-  internal?: string
-  external?: string
-  link: string
-  detail?: string
-}
-
-const steps = computed<TransferStep[]>(() => {
-  const row = selected.value
-  if (!row) return []
-  const { transfer, message, root, destination } = row
-  const source = txUrl(transfer.source, transfer.hash)
-  const target = message && destination ? txUrl(transfer.destination, message.depositHash) : undefined
-  return [
-    {
-      title: 'Source shard', chain: shardName(transfer.source),
-      state: row.sourceFailed ? 'failed' : message ? 'done' : 'current',
-      external: source, link: 'View source transaction',
-      detail: row.sourceFailed ? 'The source transaction did not start the transfer.' : undefined,
-    },
-    {
-      title: 'Root chain',
-      state: root ? 'done' : message ? 'current' : 'pending',
-      internal: root ? '/block/' + root.hash : undefined,
-      link: 'View root block',
-      detail: row.checking ? 'Verifying root confirmation…' : undefined,
-    },
-    {
-      title: 'Destination shard', chain: shardName(transfer.destination),
-      state: destination ? destination.successful ? 'done' : 'failed' : root ? 'current' : 'pending',
-      external: target, link: 'View destination transaction',
-      detail: destination?.successful === false ? 'The destination deposit failed.' : undefined,
-    },
-  ]
-})
 </script>
 
 <template>
@@ -139,35 +856,9 @@ const steps = computed<TransferStep[]>(() => {
       </form>
     </header>
 
-    <div v-if="selected" class="sheet-body progress-body">
-      <div class="progress-summary">
-        <strong>{{ qkcAmount(selected.transfer.amount) }}</strong>
-        <p>{{ shardName(selected.transfer.source) }} → {{ shardName(selected.transfer.destination) }}</p>
-      </div>
-      <span class="sr-only" aria-live="polite">{{ transferStatus(selected) }}</span>
-      <ol class="transfer-steps">
-        <li v-for="step in steps" :key="step.title" :data-state="step.state" :aria-current="step.state === 'current' ? 'step' : undefined">
-          <span class="step-mark" aria-hidden="true">
-            <Icon v-if="step.state === 'done'" name="check" />
-            <Icon v-else-if="step.state === 'failed'" name="close" />
-            <Icon v-else-if="step.state === 'current'" name="clock" />
-          </span>
-          <div class="step-details">
-            <div class="step-title">
-              <strong>{{ step.title }}</strong>
-              <span v-if="step.chain" class="step-chain">{{ step.chain }}</span>
-              <span class="sr-only">{{ stepStatus[step.state] }}</span>
-            </div>
-            <p v-if="step.detail">{{ step.detail }}</p>
-            <RouterLink v-if="step.internal" :to="step.internal">{{ step.link }}</RouterLink>
-            <a v-else-if="step.external" :href="step.external" target="_blank" rel="noopener noreferrer">{{ step.link }} <Icon name="external" /></a>
-          </div>
-        </li>
-      </ol>
-      <p v-if="selected.updateError" class="history-notice" role="status">Status update unavailable. Retrying automatically.</p>
-    </div>
+    <TransferDetails v-if="selected" :row="selected" :status="transferStatus(selected)" />
 
-    <div v-else class="sheet-body history-body">
+    <div v-else class="history-body">
       <div v-if="initialLoading && !rows.length" class="history-loading" role="status">
         <span class="loading-spinner" aria-hidden="true"></span>
         <span>{{ walletChecking ? 'Checking wallet connection…' : 'Loading transfers and checking confirmations…' }}</span>
@@ -258,7 +949,7 @@ const steps = computed<TransferStep[]>(() => {
   background: var(--surface);
 }
 .sheet-icon-button .icon { width: 17px; height: 17px; }
-.sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.history-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .history-body { padding: 6px var(--sheet-inset) 14px; }
 .history-body:has(.history-loading) { padding-block: 0; }
 .history-empty { display: grid; justify-items: center; gap: 6px; padding: 34px 10px 38px; text-align: center; }
@@ -290,7 +981,7 @@ const steps = computed<TransferStep[]>(() => {
 @keyframes history-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .loading-spinner { animation: none; } }
 .history-notice { margin: 9px 0 4px; padding: 9px 10px; border-radius: 8px; background: var(--tint); color: var(--muted); font-size: 12px; line-height: 1.5; }
-.transfer-list, .transfer-steps { margin: 0; padding: 0; list-style: none; }
+.transfer-list { margin: 0; padding: 0; list-style: none; }
 .transfer-list li + li { border-top: 1px solid var(--hairline); }
 .transfer-row {
   display: grid;
@@ -318,28 +1009,7 @@ const steps = computed<TransferStep[]>(() => {
 .row-amount strong { min-width: 0; font-size: 14px; font-weight: 600; }
 .row-icon[data-tone="done"] { color: var(--transfer-done); background: color-mix(in srgb, var(--transfer-done) 10%, var(--surface)); }
 .row-icon[data-tone="failed"] { color: var(--transfer-failed); background: color-mix(in srgb, var(--transfer-failed) 10%, var(--surface)); }
-.progress-body { padding: 16px var(--sheet-inset) 20px; }
-.progress-summary { padding: 2px 3px 16px; border-bottom: 1px solid var(--hairline); }
-.progress-summary strong { font-size: 24px; color: var(--text); letter-spacing: -.03em; overflow-wrap: anywhere; }
-.progress-summary p { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
-.transfer-steps { padding: 16px 3px 0; }
-.transfer-steps li { position: relative; display: grid; grid-template-columns: 29px minmax(0, 1fr); gap: 12px; min-height: 51px; padding-bottom: 12px; }
-.transfer-steps li:last-child { min-height: 0; padding-bottom: 0; }
-.transfer-steps li:not(:last-child)::after { content: ''; position: absolute; top: 29px; bottom: 0; left: 14px; width: 1px; background: var(--line); }
-.step-mark { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid var(--line); border-radius: 50%; color: var(--accent); }
-.step-mark .icon { width: 15px; height: 15px; }
-[data-state="current"] .step-mark { background: var(--selected); border-color: var(--accent); }
-[data-state="done"] .step-mark { color: var(--transfer-done); background: color-mix(in srgb, var(--transfer-done) 10%, var(--surface)); }
-[data-state="failed"] .step-mark { color: var(--transfer-failed); }
-[data-state="pending"] .step-details { color: var(--muted); }
-[data-state="pending"] .step-mark { border-color: var(--hairline); background: var(--tint); }
-.step-details { padding-top: 3px; }
-.step-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 7px; }
-.step-title strong { font-size: 13px; }
-.step-chain, .step-details p { color: var(--muted); font-size: 12px; }
-.step-details p { margin: 3px 0; line-height: 1.5; }
-.step-details a { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; }
-.step-details a .icon { width: 12px; height: 12px; }
+
 @media (max-width: 410px) {
   .transfer-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto) 28px; gap: 8px; padding-inline: 4px; }
   .row-icon { height: 28px; }

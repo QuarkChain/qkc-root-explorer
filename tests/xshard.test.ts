@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { effectScope, ref } from 'vue'
-import { transferStatus, useTransferHistory } from '../src/composables/transfer-history.ts'
-import { isCanonicalSource, rootProgress, scanShardHistory, shareRootReads, type Transfer } from '../src/lib/xshard.ts'
+import type { Transfer } from '../src/components/TransferHistory.vue'
+import { loadVueModule } from './load-vue.ts'
 import { RootRpc } from '../src/lib/root-rpc.ts'
+
+const { transferStatus, useTransferHistory, isCanonicalSource, rootProgress, scanShardHistory, shareRootReads } =
+  await loadVueModule('/src/components/TransferHistory.vue') as typeof import('../src/components/TransferHistory.vue')
 
 const outbox = '0x000000000000000000000000000000514b430100'
 const account = '0x09d005525602d8164c2f6648eadfb2c19a67b541'
