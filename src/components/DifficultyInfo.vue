@@ -10,7 +10,7 @@ const open = ref(false)
 </script>
 
 <template>
-  <NPopover trigger="hover" placement="top" v-model:show="open">
+  <NPopover trigger="hover" placement="top" to=".app-shell" v-model:show="open">
     <template #trigger>
       <button class="difficulty-value" type="button" :aria-expanded="open"
         @focus="open = true" @blur="open = false" @click="open = true" @keydown.esc="open = false">

@@ -1,17 +1,6 @@
 import { fetchShardJson } from './shard-json.ts'
 import { decodeChainId, isHash } from './root-rpc.ts'
-import { integer } from './format.ts'
-
-const pacific = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-})
-
-export function localTime(timestamp: string) {
-  const parts = Object.fromEntries(pacific.formatToParts(Number(BigInt(timestamp)) * 1000)
-    .map(({ type, value }) => [type, value]))
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`
-}
+import { integer, timestamp } from './format.ts'
 
 const units = ['', 'k', 'M', 'G', 'T', 'P', 'E']
 
@@ -55,7 +44,7 @@ async function shardHead(path: string, chain: string, signal: AbortSignal) {
   // QKC post-Merge headers store PoW difficulty in MixDigest.
   return {
     height: BigInt(head.number), miner: String(head.miner), difficulty: BigInt(head.mixHash),
-    time: localTime(head.timestamp), elapsed: interval(head.timestamp, parent?.timestamp),
+    time: timestamp(head.timestamp), elapsed: interval(head.timestamp, parent?.timestamp),
   }
 }
 

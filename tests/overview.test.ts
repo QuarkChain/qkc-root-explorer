@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { difficulty, discountedDifficulty, interval, localTime } from '../src/lib/overview.ts'
+import { difficulty, discountedDifficulty, interval } from '../src/lib/overview.ts'
+import { timestamp } from '../src/lib/format.ts'
 
 test('QKC difficulty and block intervals preserve integer precision', () => {
   assert.equal(difficulty('0x4610'), '17.936 k')
@@ -12,7 +13,8 @@ test('QKC difficulty and block intervals preserve integer precision', () => {
   assert.equal(interval('0x20'), '—')
 })
 
-test('Pacific timestamps follow daylight saving time', () => {
-  assert.equal(localTime('0'), '1969-12-31 16:00:00 PST')
-  assert.equal(localTime(String(Date.UTC(2026, 6, 1) / 1000)), '2026-06-30 17:00:00 PDT')
+test('timestamps use UTC throughout the year', () => {
+  assert.equal(timestamp('0'), '1970-01-01 00:00:00 UTC')
+  assert.equal(timestamp(String(Date.UTC(2026, 0, 1) / 1000)), '2026-01-01 00:00:00 UTC')
+  assert.equal(timestamp(String(Date.UTC(2026, 6, 1) / 1000)), '2026-07-01 00:00:00 UTC')
 })

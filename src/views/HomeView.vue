@@ -4,9 +4,9 @@ import { NCard, NConfigProvider, NTable } from 'naive-ui'
 import { explorerTheme } from '../theme.ts'
 import { getConfig } from '../config.ts'
 import { useRequest } from '../composables/request.ts'
-import { integer, shortHash } from '../lib/format.ts'
+import { integer, shortHash, timestamp } from '../lib/format.ts'
 import { rootRpc } from '../lib/root-rpc.ts'
-import { difficulty, discountedDifficulty, interval, localTime, shardStats } from '../lib/overview.ts'
+import { difficulty, discountedDifficulty, interval, shardStats } from '../lib/overview.ts'
 import DifficultyInfo from '../components/DifficultyInfo.vue'
 import Icon from '../components/Icon.vue'
 import RequestState from '../components/RequestState.vue'
@@ -68,7 +68,7 @@ onUnmounted(() => clearInterval(timer))
             </div>
             <div><dt><Icon name="difficulty" />Difficulty</dt><dd>{{ integer(data.difficulty) }}</dd></div>
             <div><dt><Icon name="clock" />Block time</dt><dd>{{ data.elapsed }}</dd></div>
-            <div class="timestamp"><dt><Icon name="calendar" />Timestamp</dt><dd>{{ localTime(data.timestamp) }}</dd></div>
+            <div class="timestamp"><dt><Icon name="calendar" />Timestamp</dt><dd>{{ timestamp(data.timestamp) }}</dd></div>
             <div class="miner"><dt><Icon name="miner" />Miner</dt><dd class="mono">{{ data.miner }}</dd></div>
           </dl>
         </RequestState>
