@@ -1,5 +1,6 @@
 <script lang="ts">
 import { fetchShardJson } from '../lib/shard-json.ts'
+import { formatUnits } from 'ethers'
 
 export interface WalletProvider {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>
@@ -19,11 +20,13 @@ export function firstAccount(accounts: unknown): string {
   return typeof account === 'string' && /^0x[\da-f]{40}$/i.test(account) ? account : ''
 }
 
-async function shardQuantity(chain: string, method: string, params: string[], signal: AbortSignal): Promise<bigint> {
-  const { result } = await fetchShardJson('/shards/' + chain + '/rpc', signal, {
+async function shardQuantity(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<bigint> {
+  const { result, error } = await fetchShardJson('/shards/' + chain + '/rpc', signal, {
     jsonrpc: '2.0', id: 1, method, params,
   })
-  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) throw new Error('Invalid shard RPC response')
+  if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) {
+    throw new Error('Invalid shard RPC response' + (error?.message ? ': ' + error.message : ''))
+  }
   return BigInt(result)
 }
 
@@ -43,9 +46,20 @@ function quantity(value: unknown): bigint {
 const hex = (value: bigint) => '0x' + value.toString(16)
 const word = (value: bigint) => value.toString(16).padStart(64, '0')
 const DESTINATION_GAS = 9000n
+const insufficientTransferBalance = 'Your balance must cover the transfer amount, the destination fee, and the source gas fee.'
 
 export function destinationFeeAtGasPrice(gasPrice: bigint) {
   return { gas: DESTINATION_GAS, gasPrice, fee: DESTINATION_GAS * gasPrice }
+}
+
+function transferTransaction(source: string, destination: string, account: string, amount: bigint,
+  outbox: string, quote: ReturnType<typeof destinationFeeAtGasPrice>) {
+  const value = amount + quote.fee
+  if (value >= 2n ** 256n) throw new Error('Amount plus destination gas exceeds the transfer limit.')
+  // send(uint256,address,uint256,uint64,bool,bytes), a move to the same account with empty data.
+  const args = [BigInt(destination), BigInt(account), amount, quote.gas, 1n, 192n, 0n]
+  return { from: account, to: outbox, value: hex(value), gasPrice: hex(quote.gasPrice),
+    data: '0xf7f7c1c9' + args.map(word).join(''), chainId: hex(BigInt(source)) }
 }
 
 export async function estimateDestinationFee(wallet: WalletProvider) {
@@ -60,7 +74,6 @@ export async function switchSource(wallet: WalletProvider, source: string) {
 export async function sendTransfer(wallet: WalletProvider, source: string, destination: string, account: string,
   amount: bigint, outbox: string) {
   if (source === destination || !firstAccount([account]) || amount <= 0n) throw new Error('Invalid transfer.')
-  const chainId = hex(BigInt(source))
   async function checkWallet() {
     const [chain, accounts] = await Promise.all([
       wallet.request({ method: 'eth_chainId' }), wallet.request({ method: 'eth_accounts' }),
@@ -70,13 +83,15 @@ export async function sendTransfer(wallet: WalletProvider, source: string, desti
     }
   }
   await checkWallet()
-  const { gasPrice, fee } = await estimateDestinationFee(wallet)
-  const value = amount + fee
-  if (value >= 2n ** 256n) throw new Error('Amount plus destination gas exceeds the transfer limit.')
-  // send(uint256,address,uint256,uint64,bool,bytes), a move to the same account with empty data.
-  const args = [BigInt(destination), BigInt(account), amount, DESTINATION_GAS, 1n, 192n, 0n]
-  const tx = { from: account, to: outbox, value: hex(value), gasPrice: hex(gasPrice),
-    data: '0xf7f7c1c9' + args.map(word).join(''), chainId }
+  const [quote, balance] = await Promise.all([
+    estimateDestinationFee(wallet),
+    wallet.request({ method: 'eth_getBalance', params: [account, 'latest'] }).then(quantity),
+  ])
+  const tx = transferTransaction(source, destination, account, amount, outbox, quote)
+  const value = amount + quote.fee
+  if (value > balance) throw new Error(insufficientTransferBalance)
+  const sourceGas = quantity(await wallet.request({ method: 'eth_estimateGas', params: [tx] }))
+  if (value + sourceGas * quote.gasPrice > balance) throw new Error(insufficientTransferBalance)
   await checkWallet()
   const hash = await wallet.request({ method: 'eth_sendTransaction', params: [tx] })
   if (typeof hash !== 'string' || !/^0x[\da-f]{64}$/i.test(hash)) {
@@ -229,11 +244,11 @@ watch(source, chain => {
   if (form.destination === chain) form.destination = null
 }, { flush: 'sync' })
 
-type ReadAmount = (signal: AbortSignal) => Promise<bigint>
+type ReadQuote<T> = (signal: AbortSignal) => Promise<T>
 
 // undefined while loading, null when unavailable. Changing the request cancels old reads.
-function useAmountQuery(request: () => ReadAmount | undefined, interval?: number) {
-  const value = shallowRef<bigint | null>()
+function useAmountQuery<T>(request: () => ReadQuote<T> | undefined, initialDelay = 0) {
+  const value = shallowRef<T | null>()
   let refresh = () => {}
   watch(request, (read, _previous, onCleanup) => {
     value.value = read ? undefined : null
@@ -248,7 +263,7 @@ function useAmountQuery(request: () => ReadAmount | undefined, interval?: number
       const result = await read(current.signal).catch(() => null)
       if (current.signal.aborted) return
       value.value = result
-      if (interval) timer = setTimeout(load, interval)
+      timer = setTimeout(load, 15_000)
     }
     refresh = load
     onCleanup(() => {
@@ -256,7 +271,8 @@ function useAmountQuery(request: () => ReadAmount | undefined, interval?: number
       clearTimeout(timer)
       refresh = () => {}
     })
-    void load()
+    if (initialDelay) timer = setTimeout(load, initialDelay)
+    else void load()
   }, { immediate: true, flush: 'sync' })
   return { value, refresh: () => refresh() }
 }
@@ -269,7 +285,7 @@ const { value: balance, refresh: refreshBalance } = useAmountQuery(() => {
 const { value: gasPrice } = useAmountQuery(() => {
   const chain = source.value
   if (chain && transferAvailable) return signal => shardGasPrice(chain, signal)
-}, 15_000)
+})
 const balanceLabel = computed(() => {
   const amount = balance.value
   if (!walletState.account || amount === 0n) return '0 QKC'
@@ -282,14 +298,72 @@ const fee = computed(() => {
 })
 
 const units = computed(() => qkcUnits(form.amount))
-const exceedsBalance = computed(() => units.value !== null && balance.value != null && units.value > balance.value)
-const draft = computed(() => {
+const route = computed(() => {
   const shard = shards.find(shard => shard.chainId === source.value)
-  if (shard && form.destination && units.value && !exceedsBalance.value) {
-    return { source: shard.chainId, explorerUrl: shard.explorerUrl, destination: form.destination, amount: units.value }
+  if (shard && form.destination) {
+    return { source: shard.chainId, explorerUrl: shard.explorerUrl, destination: form.destination }
   }
 })
+const draft = computed(() => route.value && units.value ? { ...route.value, amount: units.value } : undefined)
+const estimateSourceFee = computed(() => {
+  const transfer = route.value
+  const account = walletState.account
+  const quote = fee.value
+  if (!transfer || !account || !quote || !xShardOutboxAddress) return
+  return async (amount: bigint, signal: AbortSignal) => {
+    const tx = transferTransaction(transfer.source, transfer.destination, account, amount, xShardOutboxAddress, quote)
+    const gas = await shardQuantity(transfer.source, 'eth_estimateGas', [tx], signal)
+    return gas * quote.gasPrice
+  }
+})
+const { value: maxQuote } = useAmountQuery(() => {
+  const estimate = estimateSourceFee.value
+  if (!estimate || balance.value == null || !fee.value) return
+  const available = balance.value - fee.value.fee
+  if (available <= 0n) return
+  return async signal => {
+    // The amount changes calldata and can change its gas cost. Verify the amount we fill.
+    let amount = 1n
+    let best = { amount: 0n, sourceFee: 0n }
+    let upper = available
+    while (best.amount < upper) {
+      let next: bigint
+      try {
+        const sourceFee = await estimate(amount, signal)
+        signal.throwIfAborted()
+        next = available - sourceFee
+        if (amount <= next) best = { amount, sourceFee }
+        else upper = amount - 1n
+        if (amount === next) break
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof Error) || !/insufficient funds|exceeds allowance/i.test(error.message)) throw error
+        // A node may reject the estimate itself when the sender has too little left for gas.
+        upper = amount - 1n
+        next = upper - (available - upper)
+      }
+      amount = next > best.amount && next <= upper ? next : (best.amount + upper + 1n) / 2n
+    }
+    return best
+  }
+})
+const matchesMax = computed(() => !!maxQuote.value?.amount && units.value === maxQuote.value.amount)
+const { value: manualSourceFee } = useAmountQuery(() => {
+  const estimate = estimateSourceFee.value
+  const amount = units.value
+  if (!matchesMax.value && estimate && amount && balance.value != null && fee.value && amount + fee.value.fee <= balance.value) {
+    return signal => estimate(amount, signal)
+  }
+}, 250)
+const sourceFee = computed(() => matchesMax.value ? maxQuote.value?.sourceFee : manualSourceFee.value)
+const exceedsBalance = computed(() => units.value !== null && balance.value != null &&
+  units.value + (fee.value?.fee ?? 0n) + (sourceFee.value ?? 0n) > balance.value)
+const canSend = computed(() => !!draft.value && balance.value != null && sourceFee.value != null && !exceedsBalance.value)
 const busy = computed(() => walletState.action !== null)
+
+function fillMax() {
+  if (maxQuote.value?.amount && !busy.value) form.amount = formatUnits(maxQuote.value.amount, 18)
+}
 const actionLabels = { connect: 'Connecting…', switch: 'Switching network…', send: 'Sending…' }
 const buttonLabel = computed(() => walletState.action
   ? actionLabels[walletState.action] : walletState.account ? 'Send' : 'Connect MetaMask')
@@ -307,9 +381,10 @@ async function submit() {
   const transfer = draft.value
   const remember = history.value?.remember
   const provider = wallet
-  if (!transfer || !provider || !xShardOutboxAddress) return
+  if (!transfer || !provider || !xShardOutboxAddress || !canSend.value) return
   const { source, explorerUrl, destination, amount } = transfer
   const sender = walletState.account
+  form.source = source
   walletState.action = 'send'
   try {
     await syncWalletChain(provider)
@@ -379,12 +454,20 @@ async function submit() {
             <input id="transfer-amount" v-model="form.amount" aria-label="Amount in QKC" inputmode="decimal" placeholder="0.00" autocomplete="off" :disabled="busy">
             <strong>QKC</strong>
           </span>
+          <button class="max-amount" type="button" :disabled="busy || !maxQuote?.amount" @click="fillMax">Max</button>
           <small v-if="form.amount && !units" class="amount-error" role="status">Enter a positive amount with up to 18 decimal places.</small>
-          <small v-else-if="exceedsBalance" class="amount-error" role="status">Amount exceeds your balance.</small>
+          <small v-else-if="exceedsBalance" class="amount-error" role="status">{{ insufficientTransferBalance }}</small>
+          <small v-else-if="draft && walletState.account && fee && balance != null && sourceFee === null" class="amount-error" role="status">
+            Source gas estimation failed. Check your balance or try a smaller amount.
+          </small>
         </div>
         <dl class="transfer-summary">
           <div v-if="walletState.account">
             <dt>Recipient</dt><dd class="mono" :title="walletState.account">{{ shortHash(walletState.account) }}</dd>
+          </div>
+          <div v-if="draft && walletState.account">
+            <dt>Estimated source gas fee</dt>
+            <dd>{{ sourceFee != null ? qkcAmount(sourceFee, 'short') : sourceFee === undefined ? 'Estimating…' : 'Unavailable' }}</dd>
           </div>
           <div>
             <dt class="fee-label">
@@ -411,7 +494,7 @@ async function submit() {
             <dd :class="{ 'fee-pending': !fee }">{{ feeLabel }}</dd>
           </div>
         </dl>
-        <button class="button send" :aria-busy="busy" :disabled="busy || (!!walletState.account && !draft) || !source">
+        <button class="button send" :aria-busy="busy" :disabled="busy || (!!walletState.account && !canSend) || !source">
           {{ buttonLabel }}
         </button>
       </form>
@@ -438,6 +521,8 @@ async function submit() {
 .balance strong { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
 .amount-field { display: flex; align-items: center; gap: 12px; min-height: 78px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--tint); }
 .amount-field strong { display: inline-flex; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--pill-radius); background: var(--surface); color: var(--accent); font-size: 12px; }
+.max-amount { justify-self: end; min-height: 24px; padding: 2px 8px; border: 0; border-radius: var(--pill-radius); background: var(--selected); color: var(--accent); font: inherit; font-size: 12px; }
+.max-amount:disabled { cursor: not-allowed; opacity: .55; }
 input { width: 0; flex: 1; padding: 0; border: 0; outline: none; color: var(--text); background: transparent; font: inherit; font-size: clamp(25px, 6cqi, 34px); line-height: 1.2; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 input::placeholder { color: var(--muted); opacity: .75; }
 .amount-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--selected); }
@@ -447,7 +532,6 @@ input::placeholder { color: var(--muted); opacity: .75; }
 .send { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; border-color: var(--accent); border-radius: 12px; background: var(--accent); color: var(--surface); font-size: 14px; font-weight: 600; }
 .send:hover:not(:disabled) { filter: brightness(1.08); }
 .send:disabled { opacity: 1; cursor: not-allowed; background: var(--selected); border-color: var(--line); color: var(--muted); }
-.send[aria-busy="true"] { cursor: progress; }
 .send[aria-busy="true"]::after {
   content: '';
   width: 1em;

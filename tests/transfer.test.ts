@@ -42,6 +42,12 @@ test('encodes the outbox move and prepays exactly 9000 destination gas at the tr
       case 'eth_accounts': return [sender]
       case 'eth_chainId': return '0x1adb1'
       case 'eth_gasPrice': return tx.gasPrice
+      case 'eth_getBalance':
+        assert.deepEqual(params, [sender, 'latest'])
+        return '0x' + (BigInt(tx.value) + 65_000n * BigInt(tx.gasPrice)).toString(16)
+      case 'eth_estimateGas':
+        assert.deepEqual(params, [{ ...tx, chainId: '0x1adb1' }])
+        return '0xfde8'
       case 'eth_sendTransaction':
         assert.deepEqual(params, [{ ...tx, chainId: '0x1adb1' }])
         return hash
@@ -54,6 +60,33 @@ test('encodes the outbox move and prepays exactly 9000 destination gas at the tr
   assert.equal(await sendTransfer(wallet, source, destination, sender, 10n ** 18n, outbox), hash)
 })
 
+test('stops before signing when the amount plus the wallet-quoted destination fee exceeds the balance by one wei', async () => {
+  const wallet = mockWallet(async ({ method }) => {
+    switch (method) {
+      case 'eth_accounts': return [sender]
+      case 'eth_chainId': return '0x1adb1'
+      case 'eth_gasPrice': return '0x2'
+      case 'eth_getBalance': return '0x' + (10n ** 18n + 17_999n).toString(16)
+      default: throw new Error('Unexpected method ' + method)
+    }
+  })
+  await assert.rejects(sendTransfer(wallet, source, destination, sender, 10n ** 18n, outbox), /balance must cover.*destination fee/)
+})
+
+test('stops before signing when the balance is one wei short of covering both fees', async () => {
+  const wallet = mockWallet(async ({ method }) => {
+    switch (method) {
+      case 'eth_accounts': return [sender]
+      case 'eth_chainId': return '0x1adb1'
+      case 'eth_gasPrice': return '0x2'
+      case 'eth_estimateGas': return '0xfde8'
+      case 'eth_getBalance': return '0x' + (10n ** 18n + (9000n + 65_000n) * 2n - 1n).toString(16)
+      default: throw new Error('Unexpected method ' + method)
+    }
+  })
+  await assert.rejects(sendTransfer(wallet, source, destination, sender, 10n ** 18n, outbox), /balance must cover.*source gas fee/)
+})
+
 test('propagates an insufficient funds error from the wallet', async () => {
   const insufficientFunds = new Error('Insufficient funds for gas * price + value')
   const wallet = mockWallet(async ({ method }) => {
@@ -61,6 +94,8 @@ test('propagates an insufficient funds error from the wallet', async () => {
       case 'eth_accounts': return [sender]
       case 'eth_chainId': return '0x1adb1'
       case 'eth_gasPrice': return '0x1'
+      case 'eth_estimateGas': return '0xfde8'
+      case 'eth_getBalance': return '0x' + (10n ** 18n + 9000n + 65_000n).toString(16)
       case 'eth_sendTransaction': throw insufficientFunds
       default: throw new Error(method)
     }
