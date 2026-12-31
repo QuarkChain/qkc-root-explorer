@@ -1,6 +1,6 @@
 {
   "name": "",
   "rootRpcUpstream": "",
-  "shardRpcPorts": {},
+  "shardRpcUpstreams": {},
   "shards": []
 }

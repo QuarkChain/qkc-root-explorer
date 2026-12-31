@@ -1,23 +1,14 @@
 <script lang="ts">
 import { fetchShardJson } from '../lib/shard-json.ts'
 import { formatUnits } from 'ethers'
-
-export interface WalletProvider {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>
-  on(event: string, listener: (value: unknown) => void): void
-  removeListener(event: string, listener: (value: unknown) => void): void
-}
+import { getConfig } from '../config.ts'
+import { firstAccount, useTransferWallet, walletErrorCode, type WalletProvider } from '../composables/transfer-wallet.ts'
 
 export function qkcUnits(text: string): bigint | null {
   const match = /^(\d+)(?:\.(\d{0,18}))?$/.exec(text.trim())
   if (!match || match[1].length > 78) return null
   const value = BigInt(match[1]) * 10n ** 18n + BigInt((match[2] ?? '').padEnd(18, '0'))
   return value > 0n && value < 2n ** 256n ? value : null
-}
-
-export function firstAccount(accounts: unknown): string {
-  const account = Array.isArray(accounts) && accounts[0]
-  return typeof account === 'string' && /^0x[\da-f]{40}$/i.test(account) ? account : ''
 }
 
 async function shardQuantity(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<bigint> {
@@ -66,11 +57,6 @@ export async function estimateDestinationFee(wallet: WalletProvider) {
   return destinationFeeAtGasPrice(quantity(await wallet.request({ method: 'eth_gasPrice' })))
 }
 
-export async function switchSource(wallet: WalletProvider, source: string) {
-  const chainId = hex(BigInt(source))
-  await wallet.request({ method: 'wallet_switchEthereumChain', params: [{ chainId }] })
-}
-
 export async function sendTransfer(wallet: WalletProvider, source: string, destination: string, account: string,
   amount: bigint, outbox: string) {
   if (source === destination || !firstAccount([account]) || amount <= 0n) throw new Error('Invalid transfer.')
@@ -102,143 +88,40 @@ export async function sendTransfer(wallet: WalletProvider, source: string, desti
 </script>
 
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { NConfigProvider, NPopover, NSelect, useNotification } from 'naive-ui'
-import { getConfig } from '../config.ts'
 import { explorerTheme } from '../theme.ts'
 import { integer, qkcAmount, shortHash } from '../lib/format.ts'
 import Icon from '../components/Icon.vue'
 import TransferHistory from '../components/TransferHistory.vue'
 
-const { shards, xShardOutboxAddress } = getConfig()
+const { name, shards, xShardOutboxAddress } = getConfig()
 const transferAvailable = !!xShardOutboxAddress && shards.length > 1
 const history = useTemplateRef('history')
-type WalletAction = 'connect' | 'switch' | 'send'
-
-const walletState = reactive({ account: '', chainId: '', checking: true, action: null as WalletAction | null })
+const transferWallet = useTransferWallet({ shards, name })
+const { state: walletState, source, buttonAction, buttonLabel } = transferWallet
 const notification = useNotification()
-let wallet: WalletProvider | undefined
-let accountRevision = 0
-let chainRevision = 0
-
-function chainChanged(chainId: unknown) {
-  chainRevision++
-  walletState.chainId = typeof chainId === 'string' && /^0x[\da-f]+$/i.test(chainId) ? BigInt(chainId).toString() : ''
-}
-
-function accountsChanged(accounts: unknown) {
-  accountRevision++
-  walletState.account = firstAccount(accounts)
-}
-function disconnected() {
-  accountsChanged([])
-  chainChanged('')
-}
-
-function bind(provider: WalletProvider) {
-  if (wallet) return
-  wallet = provider
-  walletState.checking = true
-  provider.on('accountsChanged', accountsChanged)
-  provider.on('chainChanged', chainChanged)
-  provider.on('disconnect', disconnected)
-  // Restore an existing permission without opening a MetaMask prompt.
-  const initialAccount = accountRevision
-  void provider.request({ method: 'eth_accounts' })
-    .then(accounts => {
-      if (wallet === provider && initialAccount === accountRevision) accountsChanged(accounts)
-    }).catch(() => {}).finally(() => {
-      if (wallet === provider) walletState.checking = false
-    })
-  void syncWalletChain(provider).catch(() => {})
-}
-
-function announce(event: Event) {
-  const detail = (event as CustomEvent).detail
-  if (detail?.info?.rdns === 'io.metamask') bind(detail.provider)
-}
-function discover() {
-  window.dispatchEvent(new Event('eip6963:requestProvider'))
-  const { ethereum } = window as Window & { ethereum?: WalletProvider & { isMetaMask?: boolean } }
-  if (ethereum?.isMetaMask) bind(ethereum)
-}
 
 onMounted(() => {
-  window.addEventListener('eip6963:announceProvider', announce)
-  discover()
-  if (!wallet) walletState.checking = false
-})
-onUnmounted(() => {
-  window.removeEventListener('eip6963:announceProvider', announce)
-  wallet?.removeListener('accountsChanged', accountsChanged)
-  wallet?.removeListener('chainChanged', chainChanged)
-  wallet?.removeListener('disconnect', disconnected)
-  wallet = undefined
+  if (transferAvailable) void transferWallet.initialize().catch(reason => showError('Could not set up the source network', reason))
 })
 
-function showError(title: string, reason: unknown, chain?: string) {
-  const issue = reason as { code?: number; message?: string; data?: { originalError?: { code?: number } } } | null
-  if (issue?.code === 4001) {
-    notification.info({ title: 'Request canceled', content: 'The request was canceled in MetaMask.', duration: 4500 })
-  } else if (chain && (issue?.code === 4902 || issue?.data?.originalError?.code === 4902)) {
-    notification.error({
-      title: 'Shard ' + chain + ' is not configured in MetaMask',
-      content: 'Add the shard network in MetaMask using its RPC URL and chain ID, then try again.',
-      duration: 10000,
-    })
-  } else if (issue?.code === 4100) {
-    notification.info({
-      title: 'Wallet authorization required',
-      content: 'Authorize this site in MetaMask, then try again.',
-      duration: 8000,
-    })
-  } else {
-    notification.error({ title, content: issue?.message || 'Check MetaMask and try again.', duration: 8000 })
-  }
+function showError(title: string, reason: unknown) {
+  const code = walletErrorCode(reason)
+  if (code === 4001) return
+  const content = code === -32002 ? 'Check MetaMask for a pending request.'
+    : code === 4100 ? 'Check the account and network permissions for this site in MetaMask.'
+      : (reason as Error | null)?.message
+  notification.error({ title: code === 4100 ? 'MetaMask authorization required' : title,
+    content: content || 'Check MetaMask and try again.', duration: 8000 })
 }
 
-async function syncWalletChain(provider: WalletProvider) {
-  const revision = chainRevision
-  const chain = await provider.request({ method: 'eth_chainId' })
-  if (wallet === provider && revision === chainRevision) chainChanged(chain)
-}
-
-async function connectWallet() {
-  if (!wallet) discover()
-  const provider = wallet
-  if (!provider) {
-    notification.info({
-      title: 'MetaMask is unavailable',
-      content: 'Open this page in a browser with MetaMask enabled, then try connecting again.',
-      duration: 8000,
-    })
-    return
-  }
-  walletState.action = 'connect'
-  try {
-    const revision = accountRevision
-    const accounts = await provider.request({ method: 'eth_requestAccounts' })
-    if (wallet !== provider) return
-    if (revision === accountRevision) accountsChanged(accounts)
-    await syncWalletChain(provider)
-  } catch (reason) {
-    showError('Could not connect MetaMask', reason)
-  } finally {
-    walletState.action = null
-  }
+function selectSource(chain: string) {
+  void transferWallet.selectSource(chain).catch(reason => showError('Could not switch to the source shard', reason))
 }
 
 const shardOptions = shards.map(({ chainId, name }) => ({ value: chainId, label: name }))
-const form = reactive({ source: null as string | null, destination: null as string | null, amount: '' })
-const source = computed({
-  get() {
-    if (form.source) return form.source
-    const { account, chainId } = walletState
-    const connected = account ? shards.find(shard => shard.chainId === chainId) : undefined
-    return (connected ?? shards[0])?.chainId
-  },
-  set: (chain: string | null) => { form.source = chain },
-})
+const form = reactive({ destination: null as string | null, amount: '' })
 const destinations = computed(() => shardOptions.map(option => ({ ...option, disabled: option.value === source.value })))
 watch(source, chain => {
   if (form.destination === chain) form.destination = null
@@ -358,49 +241,37 @@ const { value: manualSourceFee } = useAmountQuery(() => {
 const sourceFee = computed(() => matchesMax.value ? maxQuote.value?.sourceFee : manualSourceFee.value)
 const exceedsBalance = computed(() => units.value !== null && balance.value != null &&
   units.value + (fee.value?.fee ?? 0n) + (sourceFee.value ?? 0n) > balance.value)
-const canSend = computed(() => !!draft.value && balance.value != null && sourceFee.value != null && !exceedsBalance.value)
+const canSend = computed(() => buttonAction.value === 'send' &&
+  !!draft.value && balance.value != null && sourceFee.value != null && !exceedsBalance.value)
 const busy = computed(() => walletState.action !== null)
 
 function fillMax() {
   if (maxQuote.value?.amount && !busy.value) form.amount = formatUnits(maxQuote.value.amount, 18)
 }
-const actionLabels = { connect: 'Connecting…', switch: 'Switching network…', send: 'Sending…' }
-const buttonLabel = computed(() => walletState.action
-  ? actionLabels[walletState.action] : walletState.account ? 'Send' : 'Connect MetaMask')
+const buttonDisabled = computed(() => busy.value || walletState.checking || !source.value || (buttonAction.value === 'send' && !canSend.value))
 
 const feeInfoOpen = ref(false)
 const feeLabel = computed(() => fee.value ? qkcAmount(fee.value.fee, 'short')
   : fee.value === undefined ? 'Estimating…' : 'Unavailable')
 
 async function submit() {
-  if (walletState.action) return
-  if (!walletState.account) {
-    await connectWallet()
+  if (buttonDisabled.value) return
+  if (buttonAction.value !== 'send') {
+    try {
+      await transferWallet.prepareSource()
+    } catch (reason) {
+      showError('Could not connect the source network', reason)
+    }
     return
   }
   const transfer = draft.value
   const remember = history.value?.remember
-  const provider = wallet
-  if (!transfer || !provider || !xShardOutboxAddress || !canSend.value) return
+  if (!transfer || !xShardOutboxAddress || !canSend.value) return
   const { source, explorerUrl, destination, amount } = transfer
   const sender = walletState.account
-  form.source = source
   walletState.action = 'send'
   try {
-    await syncWalletChain(provider)
-    if (wallet !== provider) return
-    const current = draft.value
-    if (current?.source !== source || current.destination !== destination || walletState.account.toLowerCase() !== sender.toLowerCase()) {
-      throw new Error('The wallet account or selected shards changed. Review the transfer and try again.')
-    }
-    if (walletState.chainId !== source) {
-      walletState.action = 'switch'
-      await switchSource(provider, source)
-      await syncWalletChain(provider)
-      if (wallet !== provider) return
-      walletState.action = 'send'
-    }
-    const hash = await sendTransfer(provider, source, destination, sender, amount, xShardOutboxAddress)
+    const hash = await sendTransfer(transferWallet, source, destination, sender, amount, xShardOutboxAddress)
     notification.success({
       title: 'Transaction submitted',
       content: 'The transfer was submitted on shard ' + source + ' and is awaiting confirmation.',
@@ -416,8 +287,8 @@ async function submit() {
     form.amount = ''
     refreshBalance()
   } catch (reason) {
-    const title = walletState.action === 'switch' ? 'Could not switch to the source shard' : 'Could not submit the transaction'
-    showError(title, reason, source)
+    showError('Could not submit the transaction', reason)
+    await transferWallet.refresh().catch(() => {})
   } finally {
     walletState.action = null
   }
@@ -435,8 +306,8 @@ async function submit() {
         <NConfigProvider class="chains" :theme-overrides="explorerTheme">
           <div class="field">
             <span id="transfer-from">From</span>
-            <NSelect aria-labelledby="transfer-from" v-model:value="source" :options="shardOptions" placeholder="Select shard"
-              :disabled="busy" to=".app-shell" />
+            <NSelect aria-labelledby="transfer-from" :value="source" @update:value="selectSource" :options="shardOptions"
+              placeholder="Select shard" :disabled="busy || walletState.checking" to=".app-shell" />
           </div>
           <span class="chain-direction" aria-hidden="true"><Icon name="arrow" /></span>
           <div class="field">
@@ -494,7 +365,7 @@ async function submit() {
             <dd :class="{ 'fee-pending': !fee }">{{ feeLabel }}</dd>
           </div>
         </dl>
-        <button class="button send" :aria-busy="busy" :disabled="busy || (!!walletState.account && !canSend) || !source">
+        <button class="button send" :aria-busy="busy" :disabled="buttonDisabled">
           {{ buttonLabel }}
         </button>
       </form>

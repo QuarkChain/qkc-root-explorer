@@ -23,13 +23,11 @@ export default defineConfig(({ mode }) => {
     },
   } : {}
 
-  const ports: Record<string, number> = network === 'testnet' ? testnetConfig.shardRpcPorts : mainnetConfig.shardRpcPorts
-  for (const { chainId, explorerUrl } of shards) {
+  for (const { chainId, explorerUrl, rpcUrl } of shards) {
     const prefix = '^/shards/' + chainId
-    if (ports[chainId]) {
-      const target = new URL(rootRpcUpstream)
-      target.port = String(ports[chainId])
-      proxy[prefix + '/rpc$'] = { target: target.origin, changeOrigin: true, rewrite: () => '/' }
+    if (rpcUrl) {
+      const target = new URL(rpcUrl)
+      proxy[prefix + '/rpc$'] = { target: target.origin, changeOrigin: true, rewrite: () => target.pathname }
     }
     proxy[prefix + '/pending$'] = {
       target: explorerUrl,

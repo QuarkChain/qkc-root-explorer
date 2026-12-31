@@ -10,6 +10,7 @@ interface ShardConfig {
   chainId: string
   name: string
   explorerUrl: string
+  rpcUrl?: string
   enabled: boolean
   sortOrder: number
 }
@@ -103,7 +104,7 @@ function parseShards(value: unknown): ShardConfig[] {
 }
 
 export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: string } {
-  const { name, shards, rootRpcUpstream, xShardOutboxAddress } = asObject(value)
+  const { name, shards, rootRpcUpstream, shardRpcUpstreams, xShardOutboxAddress } = asObject(value)
   if (typeof name !== 'string' || typeof rootRpcUpstream !== 'string') {
     throw new Error('The network name and RPC upstream must be strings')
   }
@@ -112,5 +113,15 @@ export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: 
       !/^0x[\da-f]{40}$/i.test(xShardOutboxAddress) || BigInt(xShardOutboxAddress) === 0n)) {
     throw new Error('Invalid cross-shard outbox address')
   }
-  return { name: name.trim(), xShardOutboxAddress, rootRpcUpstream: rootRpcUpstream.trim(), shards: parseShards(shards) }
+  const upstreams = shardRpcUpstreams === undefined ? {} : asObject(shardRpcUpstreams)
+  const configuredShards = parseShards(shards).map(shard => {
+    const upstream = upstreams[shard.chainId]
+    if (upstream === undefined) return shard
+    const rpcUrl = new URL(asText(upstream, 'shard RPC URL'))
+    if (!['http:', 'https:'].includes(rpcUrl.protocol) || rpcUrl.username || rpcUrl.password || rpcUrl.search || rpcUrl.hash) {
+      throw new Error('Shard RPC URL must be an HTTP(S) URL without credentials, query or fragment')
+    }
+    return { ...shard, rpcUrl: rpcUrl.href }
+  })
+  return { name: name.trim(), xShardOutboxAddress, rootRpcUpstream: rootRpcUpstream.trim(), shards: configuredShards }
 }

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { WalletProvider } from '../src/views/TransferView.vue'
+import type { WalletProvider } from '../src/composables/transfer-wallet.ts'
 import { loadVueModule } from './load-vue.ts'
+import { parseConfig } from '../src/config.ts'
+import testnetConfig from '../config/testnet-config.json' with { type: 'json' }
 
-const { estimateDestinationFee, qkcUnits, sendTransfer, shardBalance, shardGasPrice, switchSource } =
+const { estimateDestinationFee, qkcUnits, sendTransfer, shardBalance, shardGasPrice } =
   await loadVueModule('/src/views/TransferView.vue') as typeof import('../src/views/TransferView.vue')
 
 const sender = '0x' + '11'.repeat(20)
@@ -13,7 +15,7 @@ const source = '110001'
 const destination = '110002'
 
 function mockWallet(request: WalletProvider['request']): WalletProvider {
-  return { request, on() {}, removeListener() {} }
+  return { request }
 }
 
 test('parses native QKC amounts down to one base unit', () => {
@@ -112,16 +114,32 @@ test('stops before requesting a signature when the wallet changed chains', async
   await assert.rejects(sendTransfer(wallet, source, destination, sender, 1n, outbox), /source chain changed/)
 })
 
-test('requests only a switch when the selected source shard is unknown', async () => {
-  const requests: string[] = []
-  const unknownChain = Object.assign(new Error('Unknown chain'), { code: 4902 })
-  const wallet = mockWallet(async ({ method, params }) => {
-    requests.push(method)
-    assert.deepEqual(params, [{ chainId: '0x1adb1' }])
-    throw unknownChain
+test('stops before signing if a different account became active during gas estimation', async () => {
+  let estimated = false
+  const wallet = mockWallet(async ({ method }) => {
+    switch (method) {
+      case 'eth_accounts': return estimated ? ['0x' + '22'.repeat(20), sender] : [sender]
+      case 'eth_chainId': return '0x1adb1'
+      case 'eth_gasPrice': return '0x1'
+      case 'eth_getBalance': return '0xffffff'
+      case 'eth_estimateGas':
+        estimated = true
+        return '0xfde8'
+      default: throw new Error('Unexpected method ' + method)
+    }
   })
-  await assert.rejects(switchSource(wallet, source), unknownChain)
-  assert.deepEqual(requests, ['wallet_switchEthereumChain'])
+  await assert.rejects(sendTransfer(wallet, source, destination, sender, 1n, outbox), /wallet account or source chain changed/)
+})
+
+test('includes each configured public shard RPC URL in the browser network metadata', () => {
+  const config = parseConfig(testnetConfig)
+  for (const shard of config.shards) {
+    assert.equal(shard.rpcUrl, testnetConfig.shardRpcUpstreams[shard.chainId as keyof typeof testnetConfig.shardRpcUpstreams])
+  }
+  assert.equal(parseConfig({ name: '', rootRpcUpstream: '', shards: [] }).shards.length, 0)
+  for (const rpcUrl of ['file:///tmp/rpc', 'https://user:password@rpc.example', 'https://rpc.example/#fragment']) {
+    assert.throws(() => parseConfig({ ...testnetConfig, shardRpcUpstreams: { [source]: rpcUrl } }), /Shard RPC URL/)
+  }
 })
 
 test('reads the selected shard balance from the latest block', async t => {
