@@ -21,8 +21,9 @@ function injectedWallet() {
   return ethereum?.isMetaMask ? ethereum : undefined
 }
 
-const labels = { connect: 'Connect MetaMask', reconnect: 'Retry connection', switch: 'Switch network', add: 'Add network', send: 'Send' }
-const pending = { connect: 'Connecting…', reconnect: 'Reconnecting…', switch: 'Switching network…', add: 'Adding network…', send: 'Sending…' }
+export const walletReconnectHint = 'Disconnect this site in MetaMask, then reconnect and allow access to the selected shard.'
+const labels = { connect: 'Connect MetaMask', switch: 'Switch Network', add: 'Add Network', send: 'Send' }
+const pending = { connect: 'Connecting…', reconnect: 'Reconnecting…', switch: 'Switching Network…', add: 'Adding Network…', send: 'Sending…' }
 
 export function walletErrorCode(reason: unknown) {
   const error = reason as { code?: number; data?: { originalError?: { code?: number } } } | null
@@ -34,26 +35,35 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
   const state = reactive({ account: '', chainId: '', checking: true, action: null as keyof typeof pending | null })
   const source = ref(shards[0]?.chainId ?? '')
   const missing = ref('')
-  const retryDisconnect = ref(false)
   const buttonAction = computed(() => {
     if (!state.account) return 'connect'
-    if (retryDisconnect.value) return 'reconnect'
     if (state.chainId === source.value) return 'send'
     return missing.value === source.value ? 'add' : 'switch'
   })
-  const buttonLabel = computed(() => state.checking ? 'Checking wallet…'
+  const buttonLabel = computed(() => state.checking ? 'Checking Wallet…'
     : state.action ? pending[state.action] : labels[buttonAction.value])
   let wallet: MetaMask | undefined
   let selected = false
   let accountRevision = 0
   let chainRevision = 0
+  let disconnectRevision = 0
+  let pendingApproval: { account?: string } | undefined
 
   function accountsChanged(accounts: unknown) {
     accountRevision++
-    state.account = firstAccount(accounts)
-    if (!state.account) {
+    const account = firstAccount(accounts)
+    if (pendingApproval) {
+      // An empty event before the first grant only repeats the disconnected state.
+      if (account || pendingApproval.account !== undefined) pendingApproval.account = account
+      return
+    }
+    state.account = account
+    if (!account) {
       missing.value = ''
-      retryDisconnect.value = false
+      if (state.action !== 'reconnect') {
+        selected = false
+        followWalletChain()
+      }
     }
   }
 
@@ -61,9 +71,12 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
     chainRevision++
     state.chainId = typeof chain === 'string' && /^0x[\da-f]+$/i.test(chain) ? BigInt(chain).toString() : ''
     if (state.chainId === missing.value) missing.value = ''
+    if (!state.account || state.checking || state.action === 'connect') followWalletChain()
   }
 
   function disconnect() {
+    disconnectRevision++
+    pendingApproval = undefined
     accountsChanged([])
     chainChanged('')
   }
@@ -97,21 +110,64 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
     return wallet.request(args)
   }
 
+  function followWalletChain() {
+    if (!selected) source.value = shards.find(shard => shard.chainId === state.chainId)?.chainId ?? shards[0]?.chainId ?? ''
+  }
+
   async function refresh() {
     const provider = wallet
     if (!provider) return
     const accountVersion = accountRevision
     const chainVersion = chainRevision
-    const [accounts, chain] = await Promise.all([
+    const [accounts, chain] = await Promise.allSettled([
       provider.request({ method: 'eth_accounts' }), provider.request({ method: 'eth_chainId' }),
     ])
     if (wallet !== provider) return
-    if (accountVersion === accountRevision) accountsChanged(accounts)
-    if (chainVersion === chainRevision) chainChanged(chain)
-    if ((state.checking || state.action === 'connect') && !selected && state.account &&
-        shards.some(shard => shard.chainId === state.chainId)) {
-      source.value = state.chainId
+    if (chainVersion === chainRevision && chain.status === 'fulfilled') chainChanged(chain.value)
+    if (accountVersion === accountRevision && accounts.status === 'fulfilled') accountsChanged(accounts.value)
+    if (accounts.status === 'rejected' && accountVersion === accountRevision) throw accounts.reason
+    if (chain.status === 'rejected' && chainVersion === chainRevision) throw chain.reason
+  }
+
+  async function confirmChain(provider: MetaMask, version: number) {
+    if (wallet !== provider || version !== chainRevision) return
+    try {
+      const chain = await provider.request({ method: 'eth_chainId' })
+      if (wallet === provider && version === chainRevision) chainChanged(chain)
+    } catch (reason) {
+      if (wallet !== provider || version !== chainRevision) return
+      chainChanged('')
+      throw reason
     }
+  }
+
+  async function authorize(provider: MetaMask, active: () => boolean) {
+    const approval: { account?: string } = {}
+    let version: number
+    try {
+      if (state.action === 'reconnect') {
+        await provider.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] })
+        if (!active()) return
+        accountsChanged([])
+      }
+      version = chainRevision
+      pendingApproval = approval
+      const granted = firstAccount(await provider.request({ method: 'eth_requestAccounts' }))
+      if (!active()) return
+      if (!granted || approval.account === '') {
+        throw new Error('No account is connected. Check account access for this site in MetaMask.')
+      }
+      // Publish only an approved account, without a second eth_accounts read.
+      state.account = approval.account ?? granted
+    } catch (cause) {
+      if (state.action === 'reconnect' && walletErrorCode(cause) !== 4001) {
+        throw new Error('Network added, but reconnection failed. ' + walletReconnectHint, { cause })
+      }
+      throw cause
+    } finally {
+      pendingApproval = undefined
+    }
+    await confirmChain(provider, version)
   }
 
   async function initialize() {
@@ -123,18 +179,19 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
     if (wallet && buttonAction.value === 'switch') await prepareSource()
   }
 
-  async function switchSource(provider: MetaMask, chain: string) {
-    if (wallet !== provider || source.value !== chain || !state.account) return
-    if (state.chainId === chain) return
+  async function switchSource(provider: MetaMask) {
+    const chain = source.value
+    if (!state.account || state.chainId === chain) return
     state.action = 'switch'
+    const version = chainRevision
     try {
       await request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + BigInt(chain).toString(16) }] })
     } catch (reason) {
       if (walletErrorCode(reason) !== 4902) throw reason
-      missing.value = chain
+      if (wallet === provider && state.account && state.chainId !== chain) missing.value = chain
       return
     }
-    if (wallet === provider) await refresh()
+    await confirmChain(provider, version)
   }
 
   async function prepareSource() {
@@ -143,6 +200,8 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
     if (state.checking || state.action || !shard || action === 'send') return
     const provider = bind()
     if (!provider) throw new Error('Open this page with the MetaMask extension enabled.')
+    const session = disconnectRevision
+    const active = () => wallet === provider && session === disconnectRevision
     state.action = action
     try {
       if (action === 'add') {
@@ -152,30 +211,17 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
           nativeCurrency: { name: 'QuarkChain', symbol: 'QKC', decimals: 18 },
           rpcUrls: [shard.rpcUrl], blockExplorerUrls: [shard.explorerUrl],
         }] })
-        if (wallet !== provider) return
+        if (!active() || !state.account) return
         if (result !== null) throw new Error('MetaMask did not confirm the network was added.')
         missing.value = ''
-      }
-      if (action === 'add' || action === 'reconnect') {
         state.action = 'reconnect'
         selected = true
-        if (state.account) {
-          try {
-            await request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] })
-          } catch (cause) {
-            if (wallet === provider && state.account) retryDisconnect.value = true
-            throw new Error('Could not disconnect MetaMask. Select Retry connection to try again.', { cause })
-          }
-          if (wallet !== provider) return
-          accountsChanged([])
-        }
       }
-      if (action === 'connect' || action === 'add' || action === 'reconnect') {
-        await request({ method: 'eth_requestAccounts' })
-        if (wallet !== provider) return
-        await refresh()
+      if (action === 'connect' || action === 'add') {
+        await authorize(provider, active)
+        if (!active()) return
       }
-      await switchSource(provider, shard.chainId)
+      await switchSource(provider)
     } finally {
       state.action = null
     }
@@ -186,7 +232,7 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
     selected = true
     source.value = chain
     missing.value = ''
-    if (state.account && !retryDisconnect.value) await prepareSource()
+    if (state.account) await prepareSource()
   }
 
   return { state, source, buttonAction, buttonLabel, initialize, selectSource, prepareSource, refresh, request }

@@ -14,7 +14,7 @@ test('shows the direction and counterparty from the connected account’s perspe
     direction: 'incoming', label: 'IN', counterpartyLabel: 'From', counterparty: sender, counterpartyChain: '110001',
   })
   assert.deepEqual(transferPerspective({ ...transfer, to: sender.toUpperCase() }, sender), {
-    direction: 'self', label: 'SELF', counterpartyLabel: 'Your address', counterparty: sender.toUpperCase(), counterpartyChain: '110003',
+    direction: 'self', label: 'SELF', counterpartyLabel: 'Your Address', counterparty: sender.toUpperCase(), counterpartyChain: '110003',
   })
   const shards = [
     { chainId: '110001', explorerUrl: 'https://source.example' },

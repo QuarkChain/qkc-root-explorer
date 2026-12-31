@@ -16,7 +16,7 @@
     {
       "chainId": "110001",
       "name": "Shard 110001",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8101",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8101",
       "posw": {
         "enabled": false,
         "windowSize": 256,
@@ -27,7 +27,7 @@
     {
       "chainId": "110002",
       "name": "Shard 110002",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8102",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8102",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -38,7 +38,7 @@
     {
       "chainId": "110003",
       "name": "Shard 110003",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8103",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8103",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -49,7 +49,7 @@
     {
       "chainId": "110004",
       "name": "Shard 110004",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8104",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8104",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -60,7 +60,7 @@
     {
       "chainId": "110005",
       "name": "Shard 110005",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8105",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8105",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -71,7 +71,7 @@
     {
       "chainId": "110006",
       "name": "Shard 110006",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8106",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8106",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -82,7 +82,7 @@
     {
       "chainId": "110007",
       "name": "Shard 110007",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8107",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8107",
       "posw": {
         "enabled": true,
         "windowSize": 256,
@@ -93,7 +93,7 @@
     {
       "chainId": "110008",
       "name": "Shard 110008",
-      "explorerUrl": "https://explorer.testnet.quarkchain.io:8108",
+      "explorerUrl": "https://shards.explorer.testnet.quarkchain.io:8108",
       "posw": {
         "enabled": true,
         "windowSize": 256,

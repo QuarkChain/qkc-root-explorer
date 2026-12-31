@@ -35,7 +35,7 @@ test('static testnet builds can read root, shard and pending data without a prox
   for (let i = 0; i < 8; i++) {
     const chain = String(110001 + i)
     assert.equal(api.shard(chain), 'https://rpc.testnet.quarkchain.io/shard/' + i)
-    assert.equal(api.pending(chain), 'https://explorer.testnet.quarkchain.io:' + (8101 + i) + '/api/v2/transactions?filter=pending')
+    assert.equal(api.pending(chain), 'https://shards.explorer.testnet.quarkchain.io:' + (8101 + i) + '/api/v2/transactions?filter=pending')
   }
   assert.throws(() => api.shard('110009'), /Missing public RPC/)
   assert.throws(() => parseConfig({ ...testnet, shardRpcUpstreams: {} }), /every enabled shard/)

@@ -11,6 +11,7 @@ const config = parseConfig(testnet)
 const first = '0x1adb1'
 const third = '0x1adb3'
 const fourth = '0x1adb4'
+const eighth = '0x1adb8'
 
 function mount(context: TestContext, provider: MetaMask) {
   const scope = effectScope()
@@ -67,7 +68,7 @@ function fixture(context: TestContext) {
         assert.deepEqual(params, [{
           chainId: '0x1adb' + number, chainName: 'QuarkChain Testnet Shard 11000' + number,
           rpcUrls: ['https://rpc.testnet.quarkchain.io/shard/' + (number - 1)],
-          blockExplorerUrls: ['https://explorer.testnet.quarkchain.io:810' + number],
+          blockExplorerUrls: ['https://shards.explorer.testnet.quarkchain.io:810' + number],
           nativeCurrency: { name: 'QuarkChain', symbol: 'QKC', decimals: 18 },
         }])
         if (wallet.addError) throw wallet.addError
@@ -83,6 +84,170 @@ function fixture(context: TestContext) {
   return { ...mount(context, provider), wallet, prompts, events, provider }
 }
 
+for (const event of [undefined, [], [account]]) {
+  test('first approval on shard 8 survives stale reads, accountsChanged=' + JSON.stringify(event), async context => {
+    const transfer = fixture(context)
+    transfer.wallet.accounts = []
+    transfer.wallet.chain = eighth
+    const calls: string[] = []
+    const request = transfer.provider.request
+    transfer.provider.request = async args => {
+      calls.push(args.method)
+      if (args.method === 'eth_requestAccounts') {
+        if (event) transfer.events.emit('accountsChanged', event)
+        return [account]
+      }
+      return request(args)
+    }
+    await transfer.initialize()
+    assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+    await transfer.prepareSource()
+    assert.equal(transfer.buttonLabel.value, 'Send')
+    assert.equal(transfer.state.account, account)
+    assert.equal(transfer.source.value, '110008')
+    assert.deepEqual(calls, ['eth_accounts', 'eth_chainId', 'eth_requestAccounts', 'eth_chainId'])
+    transfer.events.emit('accountsChanged', [])
+    assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+  })
+}
+
+test('account and chain changes during approval take precedence over a late result', async context => {
+  const transfer = fixture(context)
+  transfer.wallet.accounts = []
+  await transfer.initialize()
+  const next = '0x' + '22'.repeat(20)
+  transfer.provider.request = async ({ method }) => {
+    assert.equal(method, 'eth_requestAccounts')
+    transfer.events.emit('accountsChanged', [next])
+    transfer.events.emit('chainChanged', eighth)
+    return [account]
+  }
+  await transfer.prepareSource()
+  assert.equal(transfer.state.account, next)
+  assert.equal(transfer.source.value, '110008')
+  assert.equal(transfer.buttonLabel.value, 'Send')
+})
+
+test('an empty approval does not silently return to the connection prompt', async context => {
+  const transfer = fixture(context)
+  transfer.wallet.accounts = []
+  transfer.wallet.chain = eighth
+  await transfer.initialize()
+  const request = transfer.provider.request
+  // A stale passive read must not turn an empty approval into a successful connection.
+  transfer.wallet.accounts = [account]
+  transfer.provider.request = async args => args.method === 'eth_requestAccounts' ? [] : request(args)
+  await assert.rejects(transfer.prepareSource(), /No account is connected/)
+  assert.equal(transfer.state.account, '')
+  assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+})
+
+test('an early account event cannot complete a pending or rejected approval', async context => {
+  const transfer = fixture(context)
+  transfer.wallet.accounts = []
+  await transfer.initialize()
+  let reject!: (error: unknown) => void
+  const prompt = new Promise<never>((_, fail) => { reject = fail })
+  let prompts = 0
+  transfer.provider.request = async ({ method }) => {
+    assert.equal(method, 'eth_requestAccounts')
+    prompts++
+    transfer.events.emit('accountsChanged', [account])
+    return prompt
+  }
+  const pending = transfer.prepareSource()
+  await transfer.prepareSource()
+  const before = [transfer.buttonLabel.value, transfer.state.account]
+  reject({ code: 4001 })
+  await assert.rejects(pending, { code: 4001 })
+  assert.deepEqual(before, ['Connecting…', ''])
+  assert.equal(prompts, 1)
+  assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+  assert.equal(transfer.state.account, '')
+})
+
+test('a confirmed switch does not overwrite wallet events with stale account and chain reads', async context => {
+  const transfer = fixture(context)
+  await transfer.initialize()
+  const next = '0x' + '22'.repeat(20)
+  const request = transfer.provider.request
+  transfer.provider.request = async args => {
+    if (args.method === 'wallet_switchEthereumChain') {
+      transfer.events.emit('chainChanged', eighth)
+      transfer.events.emit('accountsChanged', [next])
+      return null
+    }
+    return request(args)
+  }
+  await transfer.selectSource('110008')
+  assert.equal(transfer.state.account, next)
+  assert.equal(transfer.state.chainId, '110008')
+  assert.equal(transfer.buttonLabel.value, 'Send')
+})
+
+test('a delayed permission reset during reauthorization does not discard the new grant', async context => {
+  const transfer = fixture(context)
+  await transfer.initialize()
+  await transfer.selectSource('110003')
+  const request = transfer.provider.request
+  const next = '0x' + '22'.repeat(20)
+  transfer.provider.request = async args => {
+    if (args.method === 'eth_requestAccounts') {
+      transfer.events.emit('accountsChanged', [])
+      return [next]
+    }
+    return request(args)
+  }
+  await transfer.prepareSource()
+  assert.equal(transfer.state.account, next)
+  assert.equal(transfer.state.chainId, '110003')
+  assert.equal(transfer.buttonLabel.value, 'Send')
+})
+
+for (const event of ['disconnect', 'accountsChanged']) {
+  test('losing wallet access during network addition stops follow-up prompts, event=' + event, async context => {
+    const transfer = fixture(context)
+    await transfer.initialize()
+    await transfer.selectSource('110003')
+    const request = transfer.provider.request
+    transfer.provider.request = async args => {
+      const result = await request(args)
+      if (args.method === 'wallet_addEthereumChain') transfer.events.emit(event, [])
+      return result
+    }
+    await transfer.prepareSource()
+    assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain'])
+    assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+  })
+}
+
+test('a chain read failure after approval does not report a failed reconnection', async context => {
+  const transfer = fixture(context)
+  await transfer.initialize()
+  await transfer.selectSource('110003')
+  const request = transfer.provider.request
+  transfer.provider.request = async args => {
+    if (args.method === 'eth_chainId') throw new Error('Network unavailable')
+    return request(args)
+  }
+  await assert.rejects(transfer.prepareSource(), /Network unavailable/)
+  assert.equal(transfer.state.account, account)
+  assert.equal(transfer.buttonLabel.value, 'Switch Network')
+})
+
+test('the current shard is shown before the first approval and preserved after rejection', async context => {
+  const transfer = fixture(context)
+  transfer.wallet.accounts = []
+  transfer.wallet.chain = eighth
+  transfer.wallet.connectError = { code: 4001 }
+  await transfer.initialize()
+  assert.equal(transfer.source.value, '110008')
+  await assert.rejects(transfer.prepareSource(), { code: 4001 })
+  assert.equal(transfer.source.value, '110008')
+  assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+  assert.deepEqual(transfer.prompts, ['eth_requestAccounts'])
+})
+
 test('restores the active shard silently and switches between installed shards without connecting again', async context => {
   const transfer = fixture(context)
   transfer.wallet.chain = fourth
@@ -97,6 +262,33 @@ test('restores the active shard silently and switches between installed shards w
   assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_switchEthereumChain'])
 })
 
+test('a fresh connection follows the current wallet shard after manually disconnecting', async context => {
+  const transfer = fixture(context)
+  await transfer.initialize()
+  await transfer.selectSource('110004')
+  transfer.wallet.accounts = []
+  transfer.events.emit('accountsChanged', [])
+  transfer.wallet.chain = eighth
+  transfer.events.emit('chainChanged', eighth)
+  assert.equal(transfer.source.value, '110008')
+  await transfer.prepareSource()
+  assert.equal(transfer.buttonLabel.value, 'Send')
+  assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'eth_requestAccounts'])
+})
+
+test('startup retains the authorized account when only the chain read fails', async context => {
+  const transfer = fixture(context)
+  const request = transfer.provider.request
+  transfer.provider.request = async args => {
+    if (args.method === 'eth_chainId') throw new Error('Network unavailable')
+    return request(args)
+  }
+  await assert.rejects(transfer.initialize(), /Network unavailable/)
+  assert.equal(transfer.state.account, account)
+  assert.equal(transfer.buttonLabel.value, 'Switch Network')
+  assert.deepEqual(transfer.prompts, [])
+})
+
 test('an existing connection on another network switches to the default shard on entry', async context => {
   const transfer = fixture(context)
   transfer.wallet.chain = '0x1'
@@ -108,7 +300,7 @@ test('an existing connection on another network switches to the default shard on
 })
 
 for (const connected of [true, false]) {
-  test('the missing default waits for Add network before reconnecting, connected=' + connected, async context => {
+  test('the missing default waits for Add Network before reconnecting, connected=' + connected, async context => {
     const transfer = fixture(context)
     transfer.wallet.chain = '0x1'
     transfer.wallet.installed.delete(first)
@@ -121,7 +313,7 @@ for (const connected of [true, false]) {
     }
     const expected = connected ? ['wallet_switchEthereumChain'] : ['eth_requestAccounts', 'wallet_switchEthereumChain']
     assert.deepEqual(transfer.prompts, expected)
-    assert.equal(transfer.buttonLabel.value, 'Add network')
+    assert.equal(transfer.buttonLabel.value, 'Add Network')
     await transfer.prepareSource()
     assert.deepEqual(transfer.prompts, [...expected, 'wallet_addEthereumChain', 'wallet_revokePermissions',
       'eth_requestAccounts', 'wallet_switchEthereumChain'])
@@ -150,7 +342,7 @@ for (const switchOnAdd of [false, true]) {
     transfer.wallet.switchOnAdd = switchOnAdd
     await transfer.initialize()
     await transfer.selectSource('110004')
-    assert.equal(transfer.buttonLabel.value, 'Add network')
+    assert.equal(transfer.buttonLabel.value, 'Add Network')
     assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain'])
     await transfer.prepareSource()
     assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain',
@@ -173,7 +365,7 @@ test('canceled or pending switches never request an addition, and allow retry', 
   for (const code of [4001, -32002]) {
     transfer.wallet.switchError = { code }
     await assert.rejects(transfer.selectSource('110004'), { code })
-    assert.equal(transfer.buttonLabel.value, 'Switch network')
+    assert.equal(transfer.buttonLabel.value, 'Switch Network')
   }
   transfer.wallet.switchError = null
   await transfer.prepareSource()
@@ -205,7 +397,7 @@ test('canceling the switch after reconnect only retries the switch', async conte
   await transfer.selectSource('110003')
   transfer.wallet.switchError = { code: 4001 }
   await assert.rejects(transfer.prepareSource(), { code: 4001 })
-  assert.equal(transfer.buttonLabel.value, 'Switch network')
+  assert.equal(transfer.buttonLabel.value, 'Switch Network')
   assert.equal(transfer.wallet.authorized.has(third), true)
   transfer.wallet.switchError = null
   await transfer.prepareSource()
@@ -236,30 +428,32 @@ test('canceling reconnection leaves the site disconnected and retry only asks fo
 })
 
 for (const switchOnAdd of [false, true]) {
-  test('failed disconnection offers retry without adding again, switchOnAdd=' + switchOnAdd, async context => {
+  test('failed disconnection stops after one attempt and explains manual recovery, switchOnAdd=' + switchOnAdd, async context => {
     const transfer = fixture(context)
     transfer.wallet.switchOnAdd = switchOnAdd
     transfer.wallet.revokeError = { code: -32603 }
     await transfer.initialize()
     await transfer.selectSource('110003')
-    const retryMessage = /Could not disconnect MetaMask.*Retry connection/
-    await assert.rejects(transfer.prepareSource(), retryMessage)
+    await assert.rejects(transfer.prepareSource(), /Disconnect this site in MetaMask, then reconnect/)
     await transfer.refresh()
-    assert.equal(transfer.buttonLabel.value, 'Retry connection')
+    assert.equal(transfer.buttonLabel.value, switchOnAdd ? 'Send' : 'Switch Network')
     assert.equal(transfer.state.account, account)
     assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_revokePermissions'])
-    transfer.wallet.revokeError = { code: 4001 }
-    await assert.rejects(transfer.prepareSource(), retryMessage)
-    assert.equal(transfer.buttonLabel.value, 'Retry connection')
-    transfer.wallet.revokeError = null
-    await transfer.prepareSource()
-    assert.equal(transfer.buttonLabel.value, 'Send')
-    assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain',
-      'wallet_revokePermissions', 'wallet_revokePermissions', 'wallet_revokePermissions',
-      'eth_requestAccounts', ...(switchOnAdd ? [] : ['wallet_switchEthereumChain'])])
-    assert.equal(transfer.wallet.authorized.has(third), true)
   })
 }
+
+test('failed authorization after adding a shard stops at Connect MetaMask', async context => {
+  const transfer = fixture(context)
+  transfer.wallet.connectError = { code: -32603 }
+  await transfer.initialize()
+  await transfer.selectSource('110003')
+  await assert.rejects(transfer.prepareSource(), /reconnection failed/)
+  await transfer.refresh()
+  assert.equal(transfer.state.account, '')
+  assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
+  assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain',
+    'wallet_revokePermissions', 'eth_requestAccounts'])
+})
 
 test('a wrapped 4100 on send leaves the connection intact and never resends automatically', async context => {
   const transfer = fixture(context)
@@ -279,7 +473,7 @@ test('a 4100 while switching only retries the switch', async context => {
   await transfer.initialize()
   transfer.wallet.switchError = { code: 4100 }
   await assert.rejects(transfer.selectSource('110004'), { code: 4100 })
-  assert.equal(transfer.buttonLabel.value, 'Switch network')
+  assert.equal(transfer.buttonLabel.value, 'Switch Network')
   transfer.wallet.switchError = null
   await transfer.prepareSource()
   assert.equal(transfer.buttonLabel.value, 'Send')
@@ -293,7 +487,7 @@ test('a failed network addition never revokes or requests account permissions', 
   for (const code of [4100, -32602]) {
     transfer.wallet.addError = { code }
     await assert.rejects(transfer.prepareSource(), { code })
-    assert.equal(transfer.buttonLabel.value, 'Add network')
+    assert.equal(transfer.buttonLabel.value, 'Add Network')
     assert.equal(transfer.state.account, account)
   }
   assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain', 'wallet_addEthereumChain'])
@@ -306,7 +500,7 @@ test('a wrapped 4902 offers addition, cancellation leaves it available only for 
   await transfer.selectSource('110004')
   transfer.wallet.addError = { code: 4001 }
   await assert.rejects(transfer.prepareSource(), { code: 4001 })
-  assert.equal(transfer.buttonLabel.value, 'Add network')
+  assert.equal(transfer.buttonLabel.value, 'Add Network')
   await transfer.selectSource('110001')
   assert.equal(transfer.buttonLabel.value, 'Send')
   assert.deepEqual(transfer.prompts, ['wallet_switchEthereumChain', 'wallet_addEthereumChain'])
@@ -322,7 +516,7 @@ test('wallet events override stale startup reads and are removed on disposal', a
   assert.equal(transfer.state.account, next)
   assert.equal(transfer.source.value, '110004')
   transfer.events.emit('chainChanged', first)
-  assert.equal(transfer.buttonLabel.value, 'Switch network')
+  assert.equal(transfer.buttonLabel.value, 'Switch Network')
   transfer.events.emit('disconnect')
   assert.equal(transfer.buttonLabel.value, 'Connect MetaMask')
   assert.deepEqual(transfer.prompts, [])

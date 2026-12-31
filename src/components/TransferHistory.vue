@@ -482,13 +482,13 @@ const HISTORY_INTERVAL = 40_000
 const PARALLEL_REQUESTS = 4
 
 export function transferStatus(row: TransferRow): string {
-  if (row.sourceFailed) return 'Source transaction failed'
-  if (row.updateError && (!row.message || row.destination)) return 'Status unavailable'
-  if (row.checking) return 'Checking confirmations'
-  if (!row.message) return 'Waiting for source shard'
-  if (!row.root) return 'Waiting for root chain'
-  if (row.destination) return row.destination.successful ? 'Received' : 'Destination transfer failed'
-  return 'Waiting for destination shard'
+  if (row.sourceFailed) return 'Source Transaction Failed'
+  if (row.updateError && (!row.message || row.destination)) return 'Status Unavailable'
+  if (row.checking) return 'Checking Confirmations'
+  if (!row.message) return 'Waiting for Source Shard'
+  if (!row.root) return 'Waiting for Root Chain'
+  if (row.destination) return row.destination.successful ? 'Received' : 'Destination Transfer Failed'
+  return 'Waiting for Destination Shard'
 }
 
 async function eachConcurrent<T>(items: T[], signal: AbortSignal, action: (item: T) => Promise<void>) {
@@ -877,15 +877,15 @@ watch(selected, row => {
   <dialog id="transfer-history-dialog" ref="dialog" class="panel transfer-sheet" aria-labelledby="transfer-sheet-heading"
     @cancel="cancel" @close="resetSelection">
     <header class="sheet-header">
-      <button v-if="selected" ref="backButton" class="sheet-icon-button" type="button" aria-label="Back to history" @click="backToHistory">
+      <button v-if="selected" ref="backButton" class="sheet-icon-button" type="button" aria-label="Back to History" @click="backToHistory">
         <Icon name="left" />
       </button>
       <div class="sheet-heading">
-        <h2 id="transfer-sheet-heading">{{ selected ? 'Transfer progress' : 'History' }}</h2>
-        <p v-if="!selected">Last 3 days</p>
+        <h2 id="transfer-sheet-heading">{{ selected ? 'Transfer Progress' : 'History' }}</h2>
+        <p v-if="!selected">Last 3 Days</p>
       </div>
       <form method="dialog">
-        <button ref="closeButton" class="sheet-icon-button" type="submit" aria-label="Close transfer history" autofocus><Icon name="close" /></button>
+        <button ref="closeButton" class="sheet-icon-button" type="submit" aria-label="Close Transfer History" autofocus><Icon name="close" /></button>
       </form>
     </header>
 
@@ -894,12 +894,12 @@ watch(selected, row => {
     <div v-else class="history-body">
       <div v-if="initialLoading && !rows.length" class="history-loading" role="status">
         <span class="loading-spinner" aria-hidden="true"></span>
-        <span>{{ walletChecking ? 'Checking wallet connection…' : 'Loading transfers and checking confirmations…' }}</span>
+        <span>{{ walletChecking ? 'Checking Wallet Connection…' : 'Loading Transfers and Checking Confirmations…' }}</span>
       </div>
       <div v-else-if="!initialLoading && (!account || !rows.length)"
         class="history-empty" role="status">
         <span class="empty-icon" aria-hidden="true"><Icon :name="historyError ? 'info' : 'history'" /></span>
-        <strong>{{ !account ? 'Wallet not connected' : historyError ? 'History temporarily unavailable' : 'No recent transfers' }}</strong>
+        <strong>{{ !account ? 'Wallet Not Connected' : historyError ? 'History Temporarily Unavailable' : 'No Recent Transfers' }}</strong>
         <p>{{ !account ? 'Connect MetaMask on the transfer page to view your history.'
           : historyError ? 'We’ll retry the shard checks automatically.' : 'Cross-shard transfers from the last 3 days will appear here.' }}</p>
       </div>

@@ -3,7 +3,7 @@ import { fetchShardJson } from '../lib/shard-json.ts'
 import { endpoints } from '../lib/endpoints.ts'
 import { formatUnits, getAddress, isHexString, ZeroAddress } from 'ethers'
 import { getConfig } from '../config.ts'
-import { firstAccount, useTransferWallet, walletErrorCode, type WalletProvider } from '../composables/transfer-wallet.ts'
+import { firstAccount, useTransferWallet, walletErrorCode, walletReconnectHint, type WalletProvider } from '../composables/transfer-wallet.ts'
 
 export function qkcUnits(text: string): bigint | null {
   const match = /^(\d+)(?:\.(\d{0,18}))?$/.exec(text.trim())
@@ -115,21 +115,24 @@ const { state: walletState, source, buttonAction, buttonLabel } = transferWallet
 const notification = useNotification()
 
 onMounted(() => {
-  if (transferAvailable) void transferWallet.initialize().catch(reason => showError('Could not set up the source network', reason))
+  if (transferAvailable) void transferWallet.initialize().catch(reason => showError('Could Not Set Up the Source Network', reason))
 })
 
 function showError(title: string, reason: unknown) {
   const code = walletErrorCode(reason)
   if (code === 4001) return
-  const content = code === -32002 ? 'Check MetaMask for a pending request.'
-    : code === 4100 ? 'Check the account and network permissions for this site in MetaMask.'
-      : (reason as Error | null)?.message
-  notification.error({ title: code === 4100 ? 'MetaMask authorization required' : title,
-    content: content || 'Check MetaMask and try again.', duration: 8000 })
+  let content = (reason as Error | null)?.message || 'Check MetaMask and try again.'
+  if (code === -32002) content = 'Check MetaMask for a pending request.'
+  if (code === 4100) content = walletReconnectHint
+  if (walletState.action === 'send' && code === -32603) {
+    content += ' Missing network permissions? ' + walletReconnectHint
+  }
+  notification.error({ title: code === 4100 ? 'MetaMask Authorization Required' : title,
+    content, duration: 8000 })
 }
 
 function selectSource(chain: string) {
-  void transferWallet.selectSource(chain).catch(reason => showError('Could not switch to the source shard', reason))
+  void transferWallet.selectSource(chain).catch(reason => showError('Could Not Switch to the Source Shard', reason))
 }
 
 const shardOptions = shards.map(({ chainId, name }) => ({ value: chainId, label: name }))
@@ -260,6 +263,7 @@ const exceedsBalance = computed(() => units.value !== null && balance.value != n
 const canSend = computed(() => buttonAction.value === 'send' &&
   !!draft.value && balance.value != null && sourceFee.value != null && !exceedsBalance.value)
 const busy = computed(() => walletState.action !== null)
+const fieldsDisabled = computed(() => busy.value || walletState.checking || !walletState.account)
 
 function fillMax() {
   if (maxQuote.value?.amount && !busy.value) form.amount = formatUnits(maxQuote.value.amount, 18)
@@ -276,7 +280,7 @@ async function submit() {
     try {
       await transferWallet.prepareSource()
     } catch (reason) {
-      showError('Could not connect the source network', reason)
+      showError('Could Not Connect the Source Network', reason)
     }
     return
   }
@@ -289,11 +293,11 @@ async function submit() {
   try {
     const hash = await sendTransfer(transferWallet, source, destination, sender, amount, xShardOutboxAddress, recipient)
     notification.success({
-      title: 'Transaction submitted',
+      title: 'Transaction Submitted',
       content: 'The transfer was submitted on shard ' + source + ' and is awaiting confirmation.',
       action: () => h('a', {
         href: explorerUrl + '/tx/' + hash, target: '_blank', rel: 'noopener noreferrer', title: hash,
-      }, 'View transaction ' + shortHash(hash)),
+      }, 'View Transaction ' + shortHash(hash)),
       duration: 6500,
     })
     remember?.({
@@ -303,7 +307,7 @@ async function submit() {
     form.amount = ''
     refreshBalance()
   } catch (reason) {
-    showError('Could not submit the transaction', reason)
+    showError('Could Not Submit the Transaction', reason)
     await transferWallet.refresh().catch(() => {})
   } finally {
     walletState.action = null
@@ -312,7 +316,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="page-header transfer-header"><h1>Cross-shard transfer</h1></div>
+  <div class="page-header transfer-header"><h1>Cross-Shard Transfer</h1></div>
   <section class="transfer-stage">
     <div v-if="transferAvailable" class="panel transfer-card">
       <div class="transfer-card-header">
@@ -323,20 +327,20 @@ async function submit() {
           <div class="field">
             <span id="transfer-from">From</span>
             <NSelect aria-labelledby="transfer-from" :value="source" @update:value="selectSource" :options="shardOptions"
-              placeholder="Select shard" :disabled="busy || walletState.checking" to=".app-shell" />
+              placeholder="Select Shard" :disabled="fieldsDisabled" to=".app-shell" />
           </div>
           <span class="chain-direction" aria-hidden="true"><Icon name="arrow" /></span>
           <div class="field">
             <span id="transfer-to">To</span>
-            <NSelect v-model:value="form.destination" aria-labelledby="transfer-to" placeholder="Select shard"
-              :options="destinations" :disabled="busy" to=".app-shell" />
+            <NSelect v-model:value="form.destination" aria-labelledby="transfer-to" placeholder="Select Shard"
+              :options="destinations" :disabled="fieldsDisabled" to=".app-shell" />
           </div>
         </NConfigProvider>
         <div class="field recipient-section">
           <label for="transfer-recipient">Recipient</label>
           <input id="transfer-recipient" v-model="form.recipient" class="recipient-input mono" type="text"
-            :placeholder="walletState.account || 'Your connected wallet address'" :title="recipient || undefined"
-            autocomplete="off" autocapitalize="off" :spellcheck="false" :disabled="busy" :aria-invalid="invalidRecipient"
+            :placeholder="walletState.account || 'Your Connected Wallet Address'" :title="recipient || undefined"
+            autocomplete="off" autocapitalize="off" :spellcheck="false" :disabled="fieldsDisabled" :aria-invalid="invalidRecipient"
             :aria-describedby="invalidRecipient ? 'recipient-error' : undefined">
           <small v-if="invalidRecipient" id="recipient-error" class="amount-error" role="status">Enter a valid, non-zero recipient address.</small>
         </div>
@@ -346,10 +350,10 @@ async function submit() {
             <span class="balance" role="status">Balance: <strong>{{ balanceLabel }}</strong></span>
           </div>
           <span class="amount-field" :class="{ 'invalid-amount': (form.amount && !units) || exceedsBalance }">
-            <input id="transfer-amount" v-model="form.amount" aria-label="Amount in QKC" inputmode="decimal" placeholder="0.00" autocomplete="off" :disabled="busy">
+            <input id="transfer-amount" v-model="form.amount" aria-label="Amount in QKC" inputmode="decimal" placeholder="0.00" autocomplete="off" :disabled="fieldsDisabled">
             <strong>QKC</strong>
           </span>
-          <button class="max-amount" type="button" :disabled="busy || !maxQuote?.amount" @click="fillMax">Max</button>
+          <button class="max-amount" type="button" :disabled="fieldsDisabled || !maxQuote?.amount" @click="fillMax">Max</button>
           <small v-if="form.amount && !units" class="amount-error" role="status">Enter a positive amount with up to 18 decimal places.</small>
           <small v-else-if="exceedsBalance" class="amount-error" role="status">{{ insufficientTransferBalance }}</small>
           <small v-else-if="draft && walletState.account && fee && balance != null && sourceFee === null" class="amount-error" role="status">
@@ -358,16 +362,16 @@ async function submit() {
         </div>
         <dl class="transfer-summary">
           <div v-if="draft && walletState.account">
-            <dt>Estimated source gas fee</dt>
+            <dt>Estimated Source Gas Fee</dt>
             <dd>{{ sourceFee != null ? qkcAmount(sourceFee, 'short') : sourceFee === undefined ? 'Estimating…' : 'Unavailable' }}</dd>
           </div>
           <div>
             <dt class="fee-label">
-              Estimated destination fee
+              Estimated Destination Fee
               <NPopover v-model:show="feeInfoOpen" trigger="hover" placement="top-start" to=".app-shell"
                 :theme-overrides="explorerTheme.Popover">
                 <template #trigger>
-                  <button class="fee-info-button" type="button" aria-label="How the destination fee is estimated"
+                  <button class="fee-info-button" type="button" aria-label="How the Destination Fee Is Estimated"
                     :aria-expanded="feeInfoOpen" :aria-describedby="feeInfoOpen ? 'destination-fee-info' : undefined"
                     @focus="feeInfoOpen = true" @blur="feeInfoOpen = false" @click="feeInfoOpen = true"
                     @keydown.esc="feeInfoOpen = false"><Icon name="info" /></button>

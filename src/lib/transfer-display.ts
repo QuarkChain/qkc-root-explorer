@@ -5,7 +5,7 @@ export function transferPerspective(transfer: Pick<Transfer, 'from' | 'to' | 'so
   const sender = transfer.from.toLowerCase() === address
   const recipient = transfer.to.toLowerCase() === address
   if (sender && recipient) {
-    return { direction: 'self', label: 'SELF', counterpartyLabel: 'Your address', counterparty: transfer.to, counterpartyChain: transfer.destination } as const
+    return { direction: 'self', label: 'SELF', counterpartyLabel: 'Your Address', counterparty: transfer.to, counterpartyChain: transfer.destination } as const
   }
   return sender
     ? { direction: 'outgoing', label: 'OUT', counterpartyLabel: 'To', counterparty: transfer.to, counterpartyChain: transfer.destination } as const

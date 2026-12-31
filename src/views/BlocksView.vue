@@ -43,23 +43,23 @@ const pageQuery = computed(() => ({ head: data.value?.head.toString() }))
 <template>
   <header class="blocks-header">
     <SearchBox />
-    <h1>Root blocks</h1>
+    <h1>Root Blocks</h1>
   </header>
   <div class="panel blocks-panel">
     <div class="panel-heading">
-      <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root block history' }}</span>
+      <span>{{ data ? `Blocks ${integer(data.blocks[data.blocks.length - 1]!.number)} – ${integer(data.from)}` : 'Root Block History' }}</span>
       <RouterLink
         v-if="query.page !== undefined || query.head !== undefined"
         class="latest-link"
         to="/blocks"
-      >Latest blocks ↑</RouterLink>
+      >Latest Blocks ↑</RouterLink>
     </div>
 
     <RequestState :loading="loading" :error="error" :empty="!data" @retry="reload">
       <BlockTable v-if="data" :blocks="data.blocks" />
     </RequestState>
 
-    <nav v-if="data" class="pagination" aria-label="Block pages">
+    <nav v-if="data" class="pagination" aria-label="Block Pages">
       <span class="muted page-size">{{ pageSize }} blocks per page</span>
       <div>
         <RouterLink v-if="data.page > 1n" class="button" :to="{ path: '/blocks', query: { ...pageQuery, page: (data.page - 1n).toString() } }">Previous</RouterLink>

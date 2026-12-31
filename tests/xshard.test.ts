@@ -240,7 +240,7 @@ async function checkTransferTracking(t: TestContext, fixture: { transfer: Transf
   const history = scope.run(() => useTransferHistory(connected, 'testnet', ['110001', '110003'], outbox))!
   history.remember(transfer)
   const id = history.rows.value[0].id
-  assert.equal(transferStatus(history.rows.value[0]), 'Waiting for source shard')
+  assert.equal(transferStatus(history.rows.value[0]), 'Waiting for Source Shard')
   assert.deepEqual(Object.keys(storage), ['explorer-theme'])
   assert.ok(Object.keys(session).some(key => key.endsWith(':row:' + transfer.source + ':' + sourceHash)))
   scope.stop()
@@ -249,13 +249,13 @@ async function checkTransferTracking(t: TestContext, fixture: { transfer: Transf
   const refreshed = refreshedScope.run(() => useTransferHistory(connected, 'testnet', ['110001', '110003'], outbox))!
   await eventually(() => {
     assert.equal(refreshed.loading.value, false)
-    assert.equal(transferStatus(refreshed.rows.value[0]), 'Waiting for source shard')
+    assert.equal(transferStatus(refreshed.rows.value[0]), 'Waiting for Source Shard')
   })
 
   for (const [next, expected] of [
-    [1, 'Waiting for root chain'],
-    [2, 'Waiting for destination shard'],
-    [3, 'Destination transfer failed'],
+    [1, 'Waiting for Root Chain'],
+    [2, 'Waiting for Destination Shard'],
+    [3, 'Destination Transfer Failed'],
     [4, 'Received'],
   ] as const) {
     connected.value = unrelated
@@ -332,7 +332,7 @@ async function checkTransferTracking(t: TestContext, fixture: { transfer: Transf
   connected.value = account
   await eventually(() => assert.equal(restored.loading.value, false))
   assert.equal(restored.historyError.value, true)
-  assert.deepEqual(restored.rows.value.map(transferStatus), ['Waiting for destination shard'])
+  assert.deepEqual(restored.rows.value.map(transferStatus), ['Waiting for Destination Shard'])
   assert.equal(restored.rows.value[0].id, id)
   assert.equal(receiptCalls, beforeReload.receiptCalls + 1)
   sourceOffline = false
@@ -397,7 +397,7 @@ test('rechecks a cached root even while the destination receipt is missing', asy
   await eventually(() => {
     assert.equal(history.loading.value, false)
     assert.equal(history.rows.value[0].root, undefined)
-    assert.equal(transferStatus(history.rows.value[0]), 'Checking confirmations')
+    assert.equal(transferStatus(history.rows.value[0]), 'Checking Confirmations')
   })
 })
 
@@ -437,7 +437,7 @@ test('a missing historical deposit header does not hide new outgoing transfers o
   await eventually(() => assert.equal(history.loading.value, false))
   assert.deepEqual(history.rows.value.map(row => row.transfer.to), [other, account])
   assert.equal(history.rows.value[1].updateError, true)
-  assert.equal(transferStatus(history.rows.value[1]), 'Status unavailable')
+  assert.equal(transferStatus(history.rows.value[1]), 'Status Unavailable')
   unavailable = false
   connected.value = ''
   connected.value = account
@@ -532,7 +532,7 @@ test('each transfer saves its confirmed steps before other receipts finish and r
   const restored = second.run(restore)!
   await eventually(() => assert.equal(restored.loading.value, false))
   assert.deepEqual(receiptCalls, [secondDeposit])
-  assert.deepEqual(restored.rows.value.map(transferStatus), ['Received', 'Waiting for destination shard'])
+  assert.deepEqual(restored.rows.value.map(transferStatus), ['Received', 'Waiting for Destination Shard'])
   assert.equal(saved(ids[1]).root.hash, confirmedRoot)
   assert.equal(saved(ids[1]).updateError, true)
 })

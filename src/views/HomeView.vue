@@ -63,11 +63,11 @@ onUnmounted(() => clearInterval(timer))
         <RequestState :loading="loading" :error="error" :empty="!data" @retry="reload">
           <dl v-if="data" class="overview">
             <div class="height">
-              <dt><Icon name="block" />Block height</dt>
+              <dt><Icon name="block" />Block Height</dt>
               <dd><RouterLink :to="`/block/${BigInt(data.number)}`">{{ integer(data.number) }}</RouterLink></dd>
             </div>
             <div><dt><Icon name="difficulty" />Difficulty</dt><dd>{{ integer(data.difficulty) }}</dd></div>
-            <div><dt><Icon name="clock" />Block time</dt><dd>{{ data.elapsed }}</dd></div>
+            <div><dt><Icon name="clock" />Block Time</dt><dd>{{ data.elapsed }}</dd></div>
             <div class="timestamp"><dt><Icon name="calendar" />Timestamp</dt><dd>{{ timestamp(data.timestamp) }}</dd></div>
             <div class="miner"><dt><Icon name="miner" />Miner</dt><dd class="mono">{{ data.miner }}</dd></div>
           </dl>
@@ -80,10 +80,10 @@ onUnmounted(() => clearInterval(timer))
       <NCard class="card shard-card" :content-style="{ padding: 0 }">
         <div v-if="!showShardTable" class="shard-state" role="status">
           <template v-if="loadingShards">
-            <span class="spinner" aria-hidden="true" /><span class="sr-only">Loading shards</span>
+            <span class="spinner" aria-hidden="true" /><span class="sr-only">Loading Shards</span>
           </template>
           <template v-else>
-            <span>Shard data unavailable</span>
+            <span>Shard Data Unavailable</span>
             <button class="button" @click="reloadShards">Retry</button>
           </template>
         </div>
@@ -93,7 +93,7 @@ onUnmounted(() => clearInterval(timer))
               <col span="2"><col span="2" class="difficulty-col"><col><col span="2" class="wide"><col>
             </colgroup>
             <thead><tr>
-              <th>Chain</th><th>Height</th><th>Difficulty</th><th>Staking Difficulty</th><th>Block time</th>
+              <th>Chain</th><th>Height</th><th>Difficulty</th><th>Staking Difficulty</th><th>Block Time</th>
               <th>Miner</th><th>Timestamp</th><th>Pending Txs</th>
             </tr></thead>
             <tbody>
@@ -106,7 +106,7 @@ onUnmounted(() => clearInterval(timer))
                   <template v-else-if="posw.enabled">{{ difficulty(discountedDifficulty(head.difficulty, posw.divider)) }}</template>
                   <template v-else>N/A</template>
                 </td>
-                <td data-label="Block time">{{ head?.elapsed ?? '—' }}</td>
+                <td data-label="Block Time">{{ head?.elapsed ?? '—' }}</td>
                 <td data-label="Miner"><a v-if="head" class="mono" :href="`${explorerUrl}/address/${head.miner}`" :title="head.miner">{{ shortHash(head.miner, 5) }}</a><span v-else>—</span></td>
                 <td data-label="Timestamp"><template v-if="head">{{ head.time.slice(11) }}<small>{{ head.time.slice(0, 10) }}</small></template><span v-else>—</span></td>
                 <td data-label="Pending Txs" :class="{ muted: pending === '0' }">{{ pending }}</td>

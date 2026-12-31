@@ -32,8 +32,8 @@ const txUrl = (chain: string, hash: string) => {
 
 const stepStatus = {
   done: 'Completed',
-  current: 'Waiting for confirmation',
-  pending: 'Waiting for the previous step',
+  current: 'Waiting for Confirmation',
+  pending: 'Waiting for the Previous Step',
   failed: 'Failed',
 }
 
@@ -55,23 +55,23 @@ const steps = computed<TransferStep[]>(() => {
   const target = message && destination ? txUrl(transfer.destination, message.depositHash) : undefined
   return [
     {
-      title: 'Source shard', chain: shardName(transfer.source),
+      title: 'Source Shard', chain: shardName(transfer.source),
       state: row.sourceFailed ? 'failed' : message ? 'done' : 'current',
-      external: source, link: 'View source transaction',
+      external: source, link: 'View Source Transaction',
       detail: row.sourceFailed ? 'The source transaction did not start the transfer.' : undefined,
     },
     {
-      title: 'Root chain',
+      title: 'Root Chain',
       state: root ? 'done' : message ? 'current' : 'pending',
       internal: root ? '/block/' + root.hash : undefined,
-      link: 'View root block',
-      detail: row.checking ? 'Verifying root confirmation…' : undefined,
+      link: 'View Root Block',
+      detail: row.checking ? 'Verifying Root Confirmation…' : undefined,
     },
     {
-      title: 'Destination shard', chain: shardName(transfer.destination),
+      title: 'Destination Shard', chain: shardName(transfer.destination),
       state: destination ? destination.successful ? 'done' : 'failed' : root ? 'current' : 'pending',
-      external: target, link: 'View destination transaction',
-      detail: row.updateError && row.destination ? 'Rechecking the destination block…'
+      external: target, link: 'View Destination Transaction',
+      detail: row.updateError && row.destination ? 'Rechecking the Destination Block…'
         : destination?.successful === false ? 'The destination deposit failed.' : undefined,
     },
   ]
@@ -90,7 +90,7 @@ const steps = computed<TransferStep[]>(() => {
         <dd>
           <a v-if="party.url" class="mono party-address" :href="party.url" target="_blank" rel="noopener noreferrer">{{ party.address }} <Icon name="external" /></a>
           <span v-else class="mono party-address">{{ party.address }}</span>
-          <button type="button" class="copy-address" :aria-label="'Copy ' + party.label.toLowerCase() + ' address'"
+          <button type="button" class="copy-address" :aria-label="'Copy ' + party.label + ' Address'"
             @click="copyAddress(party.label, party.address)">{{ copyResult?.label === party.label && copyResult.copied ? 'Copied' : 'Copy' }}</button>
         </dd>
       </div>

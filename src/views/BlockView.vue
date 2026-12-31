@@ -23,22 +23,22 @@ const hasNext = computed(() => latest.value !== null && height.value < BigInt(la
 const fields = computed(() => block.value ? [
   { label: 'Version', value: integer(block.value.version) },
   { label: 'Miner', value: block.value.miner, group: 'advanced' },
-  { label: 'Coinbase amount', value: qkcAmount(block.value.coinbaseAmount), amount: true },
+  { label: 'Coinbase Amount', value: qkcAmount(block.value.coinbaseAmount), amount: true },
   { label: 'Difficulty', value: integer(block.value.difficulty) },
-  { label: 'Total difficulty', value: integer(block.value.totalDifficulty) },
+  { label: 'Total Difficulty', value: integer(block.value.totalDifficulty) },
   { label: 'Size (SSZ)', value: `${integer(block.value.size)} bytes` },
-  { label: 'Shard header hash', value: block.value.shardHeaderHash, group: 'hash' },
+  { label: 'Shard Header Hash', value: block.value.shardHeaderHash, group: 'hash' },
   { label: 'Nonce', value: block.value.nonce },
-  { label: 'Mix hash', value: block.value.mixHash, group: 'hash' },
-  { label: 'Extra data', value: block.value.extraData, group: 'advanced' },
-  { label: 'Tracking data', value: block.value.trackingData, group: 'advanced' },
+  { label: 'Mix Hash', value: block.value.mixHash, group: 'hash' },
+  { label: 'Extra Data', value: block.value.extraData, group: 'advanced' },
+  { label: 'Tracking Data', value: block.value.trackingData, group: 'advanced' },
   { label: 'Signature', value: block.value.signature, group: 'advanced' },
 ] : [])
 
 const hashes = computed<{ label: string; value: string; to?: string; genesis?: boolean }[]>(() => block.value ? [
-  { label: 'Block hash', value: block.value.hash },
+  { label: 'Block Hash', value: block.value.hash },
   {
-    label: 'Parent hash',
+    label: 'Parent Hash',
     value: block.value.parentHash,
     to: height.value > 0n ? `/block/${block.value.parentHash}` : undefined,
     genesis: height.value === 0n,
@@ -90,25 +90,25 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
 <template>
   <div class="page-header">
     <div>
-      <a v-if="previousList" :href="previousList" class="breadcrumb" @click.exact.prevent="$router.back()">← Root blocks</a>
-      <RouterLink v-else to="/blocks" class="breadcrumb">← Root blocks</RouterLink>
-      <h1>Root block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
+      <a v-if="previousList" :href="previousList" class="breadcrumb" @click.exact.prevent="$router.back()">← Root Blocks</a>
+      <RouterLink v-else to="/blocks" class="breadcrumb">← Root Blocks</RouterLink>
+      <h1>Root Block <span v-if="block" class="muted">#{{ integer(block.number) }}</span></h1>
     </div>
   </div>
 
-  <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root block not found" @retry="reload">
+  <RequestState :loading="loading" :error="error" :empty="!block" empty-text="Root Block Not Found" @retry="reload">
     <template v-if="block">
-      <section class="panel detail-panel" aria-label="Block overview">
+      <section class="panel detail-panel" aria-label="Block Overview">
         <dl class="details">
           <div>
-            <dt>Block height</dt>
+            <dt>Block Height</dt>
             <dd class="block-height">
               <RouterLink
                 v-if="height > 0n"
                 class="block-step"
                 :to="`/block/${height - 1n}`"
-                aria-label="Previous block"
-                title="Previous block"
+                aria-label="Previous Block"
+                title="Previous Block"
               ><Icon name="left" /></RouterLink>
               <span v-else class="block-step" aria-hidden="true"><Icon name="left" /></span>
               <strong>{{ integer(block.number) }}</strong>
@@ -116,16 +116,16 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
                 v-if="hasNext"
                 class="block-step"
                 :to="`/block/${height + 1n}`"
-                aria-label="Next block"
-                title="Next block"
+                aria-label="Next Block"
+                title="Next Block"
               ><Icon name="right" /></RouterLink>
               <span v-else class="block-step" aria-hidden="true"><Icon name="right" /></span>
             </dd>
           </div>
-          <div class="detail-desktop-row"><dt>Block hash</dt><dd class="mono">{{ block.hash }}</dd></div>
-          <div class="detail-desktop-row"><dt>Parent hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
+          <div class="detail-desktop-row"><dt>Block Hash</dt><dd class="mono">{{ block.hash }}</dd></div>
+          <div class="detail-desktop-row"><dt>Parent Hash</dt><dd class="mono"><RouterLink v-if="height > 0n" :to="`/block/${block.parentHash}`">{{ block.parentHash }}</RouterLink><span v-else>{{ block.parentHash }} <span class="muted">(Genesis)</span></span></dd></div>
           <div><dt>Timestamp</dt><dd>{{ timestamp(block.timestamp) }}</dd></div>
-          <div><dt>Shard block headers</dt><dd>{{ shards.length }}</dd></div>
+          <div><dt>Shard Block Headers</dt><dd>{{ shards.length }}</dd></div>
           <div v-for="{ label, value, group, amount } in fields" :key="label" :class="{ 'detail-desktop-row': group, 'amount-row': amount }">
             <dt>{{ label }}</dt>
             <dd :class="{ mono: value.startsWith('0x') }">{{ value }}</dd>
@@ -148,7 +148,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
               <span v-if="genesis" class="muted"> (Genesis)</span>
             </p>
           </details>
-          <button type="button" class="button detail-copy-button" :aria-label="`Copy ${label.toLowerCase()}`" @click="copyHash(label, value)">
+          <button type="button" class="button detail-copy-button" :aria-label="`Copy ${label}`" @click="copyHash(label, value)">
             {{ copyResult?.label === label && copyResult.copied ? 'Copied' : 'Copy' }}
           </button>
           <p v-if="copyResult?.label === label && !copyResult.copied" class="detail-copy-error" role="alert">
@@ -170,13 +170,13 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
 
       <section class="section-block">
         <div class="section-heading">
-          <h2>Shard block headers <span class="count-badge">{{ shards.length }}</span></h2>
+          <h2>Shard Block Headers <span class="count-badge">{{ shards.length }}</span></h2>
         </div>
         <div class="panel">
           <div v-if="!shards.length" class="request-state">This root block contains no shard block headers.</div>
           <div v-else class="table-scroll">
             <table class="shard-table">
-              <caption class="sr-only">Shard block headers</caption>
+              <caption class="sr-only">Shard Block Headers</caption>
               <colgroup>
                 <col>
                 <col class="shard-hash-col">
@@ -187,7 +187,7 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
               <thead>
                 <tr>
                   <th scope="col">Chain ID</th>
-                  <th scope="col">Block hash</th>
+                  <th scope="col">Block Hash</th>
                   <th scope="col">Height</th>
                   <th scope="col">Difficulty</th>
                   <th scope="col">Miner</th>
@@ -208,13 +208,13 @@ const shards = computed(() => block.value?.shardBlockHeaders.map((header) => {
                         href: shard.url,
                         target: '_blank',
                         rel: 'noopener noreferrer',
-                        'aria-label': `Open shard block ${shard.hash} in Blockscout`,
+                        'aria-label': `Open Shard Block ${shard.hash} in Blockscout`,
                       } : {}"
                     >
                       {{ shortHash(shard.hash, 5) }}
                       <Icon v-if="shard.url" class="external-arrow" name="external" />
                     </component>
-                    <small v-if="!shard.url" class="muted">No explorer mapping configured</small>
+                    <small v-if="!shard.url" class="muted">No Explorer Mapping Configured</small>
                   </td>
                   <td>{{ integer(shard.number) }}</td>
                   <td>{{ shard.mixHash ? integer(shard.mixHash) : '—' }}</td>

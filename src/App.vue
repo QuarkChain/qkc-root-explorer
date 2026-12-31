@@ -42,41 +42,41 @@ function toggleTheme() {
 
 <template>
   <div class="app-shell" :class="{ dark, 'sidebar-open': sidebarOpen }" :data-network="network" @keydown.esc="closeSidebar">
-    <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="Close navigation" @click="closeSidebar" />
+    <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="Close Navigation" @click="closeSidebar" />
 
-    <aside id="site-navigation" ref="sidebar" class="sidebar" aria-label="Chain navigation" tabindex="-1">
-      <RouterLink to="/" class="brand" aria-label="QuarkChain home" @click="closeSidebar">
+    <aside id="site-navigation" ref="sidebar" class="sidebar" aria-label="Chain Navigation" tabindex="-1">
+      <RouterLink to="/" class="brand" aria-label="QuarkChain Home" @click="closeSidebar">
         <img class="brand-logo" src="./assets/logo.svg" alt="" width="48" height="44" />
         <span>QuarkChain<small>{{ network }} explorer</small></span>
       </RouterLink>
 
       <nav>
         <div class="root-nav">
-          <RouterLink to="/" title="Root chain" class="nav-item" exact-active-class="active" @click="closeSidebar">
-            <Icon name="chain" /> <span>Root Chain</span>
+          <RouterLink to="/" title="Stats" class="nav-item" exact-active-class="active" @click="closeSidebar">
+            <Icon name="chain" /> <span>Stats</span>
           </RouterLink>
           <RouterLink
-            to="/blocks" title="Root blocks"
+            to="/blocks" title="Root Blocks"
             class="nav-item"
             :class="{ active: $route.path.startsWith('/block/') }"
             active-class="active"
             @click="closeSidebar"
           >
-            <Icon name="block" /> <span>Root blocks</span>
+            <Icon name="block" /> <span>Root Blocks</span>
           </RouterLink>
           <RouterLink to="/transfer" class="nav-item" active-class="active" @click="closeSidebar">
-            <Icon name="transfer" /> <span>Cross-shard</span>
+            <Icon name="transfer" /> <span>Cross-Shard</span>
           </RouterLink>
         </div>
         <div class="shard-group">
           <button
             class="nav-item shard-toggle"
-            title="Shard explorers"
+            title="Shard Explorers"
             :aria-expanded="shardsOpen"
             aria-controls="shard-navigation"
             @click="shardsOpen = !shardsOpen"
           >
-            <Icon name="shards" /> <span>Shard explorers</span>
+            <Icon name="shards" /> <span>Shard Explorers</span>
             <span class="nav-count">{{ shards.length }}</span>
             <Icon class="chevron" name="down" />
           </button>
@@ -91,14 +91,14 @@ function toggleTheme() {
             >
               <span>{{ shard.name }}</span><Icon class="external-arrow" name="external" />
             </a>
-            <p v-if="!shards.length" class="muted nav-child">No shards configured</p>
+            <p v-if="!shards.length" class="muted nav-child">No Shards Configured</p>
           </div>
         </div>
       </nav>
 
       <div class="sidebar-bottom">
         <button class="nav-item" @click="toggleTheme">
-          <Icon :name="dark ? 'sun' : 'moon'" /> {{ dark ? 'Light theme' : 'Dark theme' }}
+          <Icon :name="dark ? 'sun' : 'moon'" /> {{ dark ? 'Light Theme' : 'Dark Theme' }}
         </button>
         <p class="powered-by">Powered by QuarkChain</p>
       </div>
@@ -111,7 +111,7 @@ function toggleTheme() {
           class="icon-button"
           :aria-expanded="sidebarOpen"
           aria-controls="site-navigation"
-          aria-label="Open navigation"
+          aria-label="Open Navigation"
           @click="openSidebar"
         ><Icon name="menu" /></button>
         <RouterLink to="/" class="mobile-brand">

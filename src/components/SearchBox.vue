@@ -23,12 +23,12 @@ function search() {
   <form class="search-box" role="search" @submit.prevent="search">
     <div class="search-input-wrap">
       <Icon class="search-icon" name="search" />
-      <label class="sr-only" for="root-search">Root block number or hash</label>
+      <label class="sr-only" for="root-search">Root Block Number or Hash</label>
       <input
         id="root-search"
         v-model="input"
         type="search"
-        placeholder="Block number or hash"
+        placeholder="Block Number or Hash"
         autocomplete="off"
         spellcheck="false"
         :aria-invalid="!!error"

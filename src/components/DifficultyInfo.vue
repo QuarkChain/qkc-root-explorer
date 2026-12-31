@@ -18,13 +18,13 @@ const open = ref(false)
       </button>
     </template>
     <dl class="difficulty-facts">
-      <dt>Base difficulty</dt><dd>{{ integer(base) }}</dd>
+      <dt>Base Difficulty</dt><dd>{{ integer(base) }}</dd>
       <template v-if="posw?.enabled">
-        <dt>Window size</dt><dd>{{ integer(BigInt(posw.windowSize)) }} blocks</dd>
-        <dt>Base stake per block</dt><dd>{{ integer(posw.baseStakeQkc) }} QKC</dd>
-        <dt>Difficulty divider</dt><dd>{{ posw.divider }}×</dd>
+        <dt>Window Size</dt><dd>{{ integer(BigInt(posw.windowSize)) }} blocks</dd>
+        <dt>Base Stake per Block</dt><dd>{{ integer(posw.baseStakeQkc) }} QKC</dd>
+        <dt>Difficulty Divider</dt><dd>{{ posw.divider }}×</dd>
       </template>
-      <template v-else><dt>PoSW</dt><dd>{{ posw ? 'Disabled' : 'Configuration unavailable' }}</dd></template>
+      <template v-else><dt>PoSW</dt><dd>{{ posw ? 'Disabled' : 'Configuration Unavailable' }}</dd></template>
     </dl>
   </NPopover>
 </template>

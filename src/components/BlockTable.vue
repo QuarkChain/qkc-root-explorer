@@ -9,13 +9,13 @@ defineProps<{ blocks: RootBlock[] }>()
 <template>
   <div class="table-scroll">
     <table class="block-table">
-      <caption class="sr-only">Root chain blocks in descending height order</caption>
+      <caption class="sr-only">Root Chain Blocks in Descending Height Order</caption>
       <thead>
         <tr>
           <th scope="col">Block</th>
-          <th scope="col">Block hash</th>
+          <th scope="col">Block Hash</th>
           <th scope="col">Age</th>
-          <th scope="col" class="numeric">Shard headers</th>
+          <th scope="col" class="numeric">Shard Headers</th>
           <th scope="col" class="numeric">Size</th>
         </tr>
       </thead>
@@ -36,7 +36,7 @@ defineProps<{ blocks: RootBlock[] }>()
             <time :datetime="new Date(Number(BigInt(block.timestamp)) * 1000).toISOString()" :title="timestamp(block.timestamp)">{{ age(block.timestamp) }}</time>
           </td>
           <td class="header-count numeric">
-            <span class="compact-label" aria-hidden="true">Shard headers</span>
+            <span class="compact-label" aria-hidden="true">Shard Headers</span>
             {{ block.shardBlockHeaders.length }}
           </td>
           <td class="block-size muted numeric">{{ integer(block.size) }} bytes</td>

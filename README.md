@@ -29,17 +29,19 @@ Cross-shard transfers use the MetaMask provider injected at `window.ethereum`. T
 
 History labels transfers as **IN**, **OUT**, or **SELF** relative to the connected wallet, and links the counterparty address to its shard explorer: the source shard for incoming transfers and destination shard for outgoing transfers. Self transfers hide the address in the list. Open a transfer to view **From** and **To** with their shard names, copy the full addresses, or open them in their respective shard explorers.
 
-If MetaMask returns `4902` (unknown chain), **Add network** offers to register the shard's public RPC URL. A canceled switch leaves **Switch network** available for retry. Only **Send** submits a transaction, after checking the source chain and account again.
+If MetaMask returns `4902` (unknown chain), **Add Network** offers to register the shard's public RPC URL. A canceled switch leaves **Switch Network** available for retry. Only **Send** submits a transaction, after checking the source chain and account again.
 
-Only after MetaMask confirms that it added the shard does the app disconnect this site with `wallet_revokePermissions` and call `eth_requestAccounts` once. If you cancel reconnection, **Connect MetaMask** lets you retry. After reconnecting, the app checks the account and switches to the selected source if needed. Existing networks, failed additions and authorization errors (`4100`) do not trigger reconnection.
+After MetaMask confirms a new shard was added, the app disconnects this site with `wallet_revokePermissions` and requests access once with `eth_requestAccounts`. It then switches to the selected source if needed. Canceling the prompt leaves **Connect MetaMask** available. The app never retries reconnection or resubmits a transaction automatically.
 
-If disconnection fails after adding the shard, **Retry connection** retries disconnection and reconnection without adding the network again. This temporary state is kept only while the page is open.
+If reconnection fails or MetaMask denies access to a shard (`4100`), disconnect this site in MetaMask, select **Connect MetaMask** here and approve access to the selected shard.
 
 The overview refreshes every 15 seconds. Map each chain ID to its full RPC URL in `shardRpcUpstreams`. Testnet uses `https://rpc.testnet.quarkchain.io/shard/0` through `/shard/7` for chain IDs 110001–110008. For QKC headers, PoW difficulty is the integer encoded by `mixHash`. Block time is the difference from the parent timestamp. Blockscout supplies the first page of pending transactions (a plus sign indicates more results).
 
 ## Deployment
 
 ### Static hosting on S3 and CloudFront
+
+Testnet uses `explorer.testnet.quarkchain.io` for the root site and `shards.explorer.testnet.quarkchain.io` on ports 8101–8108 for Blockscout. Point the shard hostname to the Blockscout server, configure HTTPS for that hostname on each port, and allow cross-origin pending requests from the root site.
 
 The default testnet build supports a static origin. Run `npm run build`, upload the contents of `dist/` (hashed assets first, then `index.html`) and invalidate the cached entry pages, including `/` and `/index.html`. CloudFront only needs to serve static files. RPC POST requests go directly to the public nodes.
 
@@ -69,7 +71,7 @@ location = /shards/110001/rpc {
     proxy_set_header Host $proxy_host;
 }
 location = /shards/110001/pending {
-    proxy_pass https://explorer.testnet.quarkchain.io:8101/api/v2/transactions?filter=pending;
+    proxy_pass https://shards.explorer.testnet.quarkchain.io:8101/api/v2/transactions?filter=pending;
     proxy_ssl_server_name on;
 }
 
