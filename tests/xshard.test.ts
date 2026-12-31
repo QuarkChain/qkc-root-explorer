@@ -34,6 +34,11 @@ const log = {
   data: '0x' + ['9b6e64a8ec60000', 'f4247', '2328', '1', 'a0', '0'].map(word).join(''),
 }
 
+function matchesTopics(filter: unknown, topics: string[]) {
+  const requested = (filter as { topics: (string | null)[] }).topics
+  return requested.every((value, index) => value === null || value === topics[index])
+}
+
 function shardHeader(chain: number, height: number) {
   return {
     hash: sourceBlock, number: hex(height), timestamp: hex(blockTime + height - sourceHeight),
@@ -85,6 +90,22 @@ test('loads recent source events using both address topics and deduplicates a se
   assert.ok(filters.every(filter => filter.fromBlock === log.blockNumber && filter.address === outbox))
   assert.equal((await scanShardHistory('110001', account, outbox, blockTime + 1, scan, signal)).messages.length, 0)
   assert.equal(filters.length, 2, 'the next refresh queries only new block ranges')
+})
+
+test('loads a transfer to another recipient for both the sender and receiver', async t => {
+  const sentLog = { ...log, topics: [...log.topics.slice(0, 3), '0x' + word(other.slice(2))] }
+  t.mock.method(globalThis, 'fetch', mockRpc((_path, call) => {
+    if (call.method === 'eth_getHeaderByNumber') return shardHeader(110001, sourceHeight)
+    assert.equal(call.method, 'eth_getLogs')
+    return matchesTopics(call.params[0], sentLog.topics) ? [sentLog] : []
+  }))
+  for (const address of [account, other]) {
+    const scan = await scanShardHistory('110001', address, outbox, blockTime, undefined, new AbortController().signal)
+    assert.equal(scan.messages.length, 1)
+    assert.equal(scan.messages[0].from, account)
+    assert.equal(scan.messages[0].to, other)
+    assert.notEqual(scan.messages[0].depositHash, depositHash)
+  }
 })
 
 test('estimates the initial window with a sample header and shares root lookups', async t => {
@@ -154,7 +175,11 @@ async function eventually(check: () => void) {
   }
 }
 
-test('tracks a submitted copy through source, root and destination after changing accounts', async t => {
+async function checkTransferTracking(t: TestContext, fixture: { transfer: Transfer; log: typeof log; depositHash: string }) {
+  // Each scenario starts with a fresh root RPC cache.
+  const { useTransferHistory } = await loadVueModule('/src/components/TransferHistory.vue') as typeof import('../src/components/TransferHistory.vue')
+  const { transfer, log, depositHash } = fixture
+  const unrelated = '0x' + '33'.repeat(20)
   const before = rootBlock('0x1', previousRoot, sourceBlock)
   const confirmed = rootBlock('0x2', confirmedRoot, previousRoot, true)
   let stage = 0
@@ -196,7 +221,7 @@ test('tracks a submitted copy through source, root and destination after changin
     }
     if (call.method === 'eth_getLogs') {
       logCalls++
-      return chain === 110001 && stage >= 1 && JSON.stringify(param).includes(log.topics[2]) ? [log] : []
+      return chain === 110001 && stage >= 1 && matchesTopics(param, log.topics) ? [log] : []
     }
     assert.equal(call.method, 'eth_getTransactionReceipt')
     receiptCalls++
@@ -205,7 +230,7 @@ test('tracks a submitted copy through source, root and destination after changin
       return stage >= 1 ? { transactionHash: sourceHash, blockHash: sourceBlock, blockNumber: log.blockNumber, status: '0x1', logs: [log] } : null
     }
     assert.equal(param, depositHash)
-    if (stage < 3) return null
+    if (stage < 3 || stage === 5) return null
     return { transactionHash: depositHash, blockNumber: '0x6e0c', blockHash: destinationBlock,
       status: stage === 3 ? '0x0' : '0x1', logs: [], type: '0x7e' }
   }))
@@ -233,7 +258,7 @@ test('tracks a submitted copy through source, root and destination after changin
     [3, 'Destination transfer failed'],
     [4, 'Received'],
   ] as const) {
-    connected.value = other
+    connected.value = unrelated
     assert.equal(refreshed.rows.value.length, 0)
     stage = next
     time += 11_000
@@ -243,10 +268,27 @@ test('tracks a submitted copy through source, root and destination after changin
       assert.equal(transferStatus(refreshed.rows.value[0]), expected)
       assert.equal(refreshed.rows.value.length, 1)
       assert.equal(refreshed.rows.value[0].id, id)
+      assert.equal(refreshed.rows.value[0].transfer.to, transfer.to)
+      assert.equal(refreshed.rows.value[0].message?.depositHash, depositHash)
     })
   }
 
   refreshedScope.stop()
+  if (transfer.to !== account) {
+    const receiverScope = effectScope()
+    t.after(() => receiverScope.stop())
+    const received = receiverScope.run(() =>
+      useTransferHistory(ref(transfer.to), 'testnet', ['110001', '110003'], outbox))!
+    await eventually(() => {
+      assert.equal(received.loading.value, false)
+      assert.equal(received.rows.value.length, 1)
+      assert.equal(transferStatus(received.rows.value[0]), 'Received')
+      assert.equal(received.rows.value[0].transfer.from, account)
+      assert.equal(received.rows.value[0].transfer.to, transfer.to)
+      assert.equal(received.rows.value[0].message?.depositHash, depositHash)
+    })
+    receiverScope.stop()
+  }
   const reopened = effectScope()
   t.after(() => reopened.stop())
   const beforeReload = { logCalls, receiptCalls, rootCalls }
@@ -270,23 +312,39 @@ test('tracks a submitted copy through source, root and destination after changin
   assert.deepEqual({ logCalls, receiptCalls, rootCalls }, beforeReload,
     'the validated warm checkpoints avoid querying logs and roots or receipts for settled transfers')
 
-  // The cached receipt is newer than the source checkpoint, and the destination tip changed.
-  connected.value = other
+  // The destination block containing the successful receipt was replaced.
+  connected.value = unrelated
   const checkpointKey = Object.keys(session).find(key => key.includes(account) && key.endsWith(':checkpoint:110001'))!
   const previousScan = JSON.parse(session[checkpointKey])
   previousScan.tip.height = String(sourceHeight - 1)
   previousScan.messages = []
   session[checkpointKey] = JSON.stringify(previousScan)
+  if (transfer.to !== account) {
+    // The faster status poll observed a receipt above the most recent history checkpoint.
+    const key = Object.keys(session).find(key => key.includes(account) && key.endsWith(':checkpoint:110003'))!
+    const scan = JSON.parse(session[key])
+    scan.tip = { height: '28171', hash: sourceBlock }
+    session[key] = JSON.stringify(scan)
+  }
   sourceOffline = true
   stage = 5
   time += 70_000
   connected.value = account
   await eventually(() => assert.equal(restored.loading.value, false))
   assert.equal(restored.historyError.value, true)
-  assert.deepEqual(restored.rows.value.map(transferStatus), ['Received'])
+  assert.deepEqual(restored.rows.value.map(transferStatus), ['Waiting for destination shard'])
   assert.equal(restored.rows.value[0].id, id)
-  assert.deepEqual({ receiptCalls, rootCalls }, { receiptCalls: beforeReload.receiptCalls, rootCalls: beforeReload.rootCalls })
+  assert.equal(receiptCalls, beforeReload.receiptCalls + 1)
   sourceOffline = false
+  connected.value = unrelated
+  stage = 6
+  time += 70_000
+  connected.value = account
+  await eventually(() => {
+    assert.equal(restored.loading.value, false)
+    assert.deepEqual(restored.rows.value.map(transferStatus), ['Received'])
+    assert.equal(restored.rows.value[0].destination?.block.hash, '0x' + 'bb'.repeat(32))
+  })
 
   reopened.stop()
   for (const key of Object.keys(session)) delete session[key]
@@ -302,6 +360,90 @@ test('tracks a submitted copy through source, root and destination after changin
   await eventually(() => assert.ok(!Object.keys(session).some(key => key.includes(':row:'))))
   assert.deepEqual(fresh.rows.value, [])
   assert.equal(receiptCalls, beforeFresh, 'expired local hashes are not polled')
+}
+
+for (const fixture of [
+  { transfer, log, depositHash },
+  {
+    transfer: { ...transfer, to: other },
+    log: { ...log, topics: [...log.topics.slice(0, 3), '0x' + word(other.slice(2))] },
+    depositHash: '0xba01de5f774f837d4b9233b1cdf76d302fe04de44893aae9c2fdfdc50cafaf80',
+  },
+]) {
+  test(`tracks a submitted transfer to ${fixture.transfer.to === account ? 'self' : 'another recipient'} through source, root and destination after changing accounts`,
+    t => checkTransferTracking(t, fixture))
+}
+
+test('rechecks a cached root even while the destination receipt is missing', async t => {
+  const { useTransferHistory } = await loadVueModule('/src/components/TransferHistory.vue') as typeof import('../src/components/TransferHistory.vue')
+  t.mock.method(Date, 'now', () => blockTime * 1000)
+  const id = transfer.source + ':' + sourceHash
+  const message = { ...transfer, depositHash, logIndex: '0',
+    origin: { height: String(sourceHeight), hash: sourceBlock, previousRoot, timestamp: blockTime } }
+  mockStorage(t, 'sessionStorage', {
+    ['qkc-xshard-history-v1:testnet:' + outbox + ':' + account + ':row:' + id]: JSON.stringify({
+      id, transfer, message, root: { height: '2', hash: confirmedRoot },
+    }),
+  })
+  t.mock.method(globalThis, 'fetch', mockRpc((path, call) => {
+    if (path === '/rpc') return rootBlock('0x2', '0x' + '44'.repeat(32), previousRoot)
+    if (call.method === 'eth_getHeaderByNumber') return shardHeader(Number(path.split('/')[2]), sourceHeight)
+    if (call.method === 'eth_getLogs') return path.includes(transfer.source) && matchesTopics(call.params[0], log.topics) ? [log] : []
+    return null
+  }))
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const history = scope.run(() => useTransferHistory(ref(account), 'testnet', [transfer.source, transfer.destination], outbox))!
+  await eventually(() => {
+    assert.equal(history.loading.value, false)
+    assert.equal(history.rows.value[0].root, undefined)
+    assert.equal(transferStatus(history.rows.value[0]), 'Checking confirmations')
+  })
+})
+
+test('a missing historical deposit header does not hide new outgoing transfers on the same shard', async t => {
+  const { useTransferHistory } = await loadVueModule('/src/components/TransferHistory.vue') as typeof import('../src/components/TransferHistory.vue')
+  t.mock.method(Date, 'now', () => blockTime * 1000)
+  const key = 'qkc-xshard-history-v1:testnet:' + outbox + ':' + account
+  const incoming = { ...transfer, source: transfer.destination, destination: transfer.source, from: other,
+    hash: '0x' + '55'.repeat(32), timestamp: blockTime - 10 }
+  const id = incoming.source + ':' + sourceBlock + ':0'
+  const message = { ...incoming, depositHash, logIndex: '0',
+    origin: { height: '1', hash: sourceBlock, previousRoot, timestamp: incoming.timestamp } }
+  mockStorage(t, 'sessionStorage', {
+    [key + ':row:' + id]: JSON.stringify({
+      id, transfer: incoming, message, root: { height: '2', hash: confirmedRoot },
+      destination: { block: { height: String(sourceHeight - 1), hash: sourceBlock }, successful: true },
+    }),
+  })
+  let unavailable = true
+  const sent = { ...log, topics: [...log.topics.slice(0, 3), '0x' + word(other.slice(2))] }
+  t.mock.method(globalThis, 'fetch', mockRpc((path, call) => {
+    const [selector] = call.params
+    if (path === '/rpc') return selector === previousRoot ? rootBlock('0x1', previousRoot, sourceBlock)
+      : rootBlock('0x2', confirmedRoot, previousRoot, true)
+    if (call.method === 'eth_getHeaderByNumber') {
+      if (path.includes(incoming.source)) throw new Error('Remote shard offline')
+      if (unavailable && selector === hex(sourceHeight - 1)) return null
+      return shardHeader(110001, selector === 'latest' ? sourceHeight : Number(selector))
+    }
+    if (call.method === 'eth_getLogs') return matchesTopics(selector, sent.topics) ? [sent] : []
+    return null
+  }))
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const connected = ref(account)
+  const history = scope.run(() => useTransferHistory(connected, 'testnet', [transfer.source, transfer.destination], outbox))!
+  await eventually(() => assert.equal(history.loading.value, false))
+  assert.deepEqual(history.rows.value.map(row => row.transfer.to), [other, account])
+  assert.equal(history.rows.value[1].updateError, true)
+  assert.equal(transferStatus(history.rows.value[1]), 'Status unavailable')
+  unavailable = false
+  connected.value = ''
+  connected.value = account
+  await eventually(() => assert.equal(history.loading.value, false))
+  assert.equal(history.rows.value[1].updateError, false)
+  assert.equal(transferStatus(history.rows.value[1]), 'Received')
 })
 
 test('expired checkpoint events trigger no status RPC when the shard scan fails', async t => {

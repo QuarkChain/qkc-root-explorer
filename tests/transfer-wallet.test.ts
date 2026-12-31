@@ -329,3 +329,18 @@ test('wallet events override stale startup reads and are removed on disposal', a
   transfer.scope.stop()
   assert.deepEqual(transfer.events.eventNames(), [])
 })
+
+test('a wallet change after the final RPC snapshot stops the old draft before the signature prompt', async context => {
+  const transfer = fixture(context)
+  await transfer.initialize()
+  const tx = { from: account, chainId: first }
+  const submit = () => transfer.request({ method: 'eth_sendTransaction', params: [tx] })
+  transfer.events.emit('accountsChanged', ['0x' + '22'.repeat(20)])
+  await assert.rejects(submit(), /account or source chain changed/)
+  transfer.events.emit('accountsChanged', [account])
+  transfer.events.emit('chainChanged', fourth)
+  await assert.rejects(submit(), /account or source chain changed/)
+  transfer.events.emit('disconnect')
+  await assert.rejects(submit(), /account or source chain changed/)
+  assert.deepEqual(transfer.prompts, [])
+})

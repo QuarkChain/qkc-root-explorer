@@ -86,6 +86,14 @@ export function useTransferWallet({ shards, name }: Pick<ReturnType<typeof getCo
 
   async function request(args: Parameters<WalletProvider['request']>[0]) {
     if (!wallet) throw new Error('Connect MetaMask before sending.')
+    if (args.method === 'eth_sendTransaction') {
+      // A provider event may be newer than the final eth_accounts or eth_chainId response.
+      const tx = args.params?.[0] as { from?: string; chainId?: string } | undefined
+      if (!state.account || tx?.from?.toLowerCase() !== state.account.toLowerCase() ||
+          state.chainId !== source.value || (tx.chainId && BigInt(tx.chainId).toString() !== state.chainId)) {
+        throw new Error('The wallet account or source chain changed. Review the transfer and try again.')
+      }
+    }
     return wallet.request(args)
   }
 

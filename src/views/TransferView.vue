@@ -1,6 +1,6 @@
 <script lang="ts">
 import { fetchShardJson } from '../lib/shard-json.ts'
-import { formatUnits } from 'ethers'
+import { formatUnits, getAddress, isHexString, ZeroAddress } from 'ethers'
 import { getConfig } from '../config.ts'
 import { firstAccount, useTransferWallet, walletErrorCode, type WalletProvider } from '../composables/transfer-wallet.ts'
 
@@ -9,6 +9,15 @@ export function qkcUnits(text: string): bigint | null {
   if (!match || match[1].length > 78) return null
   const value = BigInt(match[1]) * 10n ** 18n + BigInt((match[2] ?? '').padEnd(18, '0'))
   return value > 0n && value < 2n ** 256n ? value : null
+}
+
+export function transferRecipient(text: string, account: string): string | null {
+  try {
+    const address = getAddress(text.trim() || account)
+    return isHexString(address, 20) && address !== ZeroAddress ? address : null
+  } catch {
+    return null
+  }
 }
 
 async function shardQuantity(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<bigint> {
@@ -43,12 +52,12 @@ export function destinationFeeAtGasPrice(gasPrice: bigint) {
   return { gas: DESTINATION_GAS, gasPrice, fee: DESTINATION_GAS * gasPrice }
 }
 
-function transferTransaction(source: string, destination: string, account: string, amount: bigint,
+function transferTransaction(source: string, destination: string, account: string, recipient: string, amount: bigint,
   outbox: string, quote: ReturnType<typeof destinationFeeAtGasPrice>) {
   const value = amount + quote.fee
   if (value >= 2n ** 256n) throw new Error('Amount plus destination gas exceeds the transfer limit.')
-  // send(uint256,address,uint256,uint64,bool,bytes), a move to the same account with empty data.
-  const args = [BigInt(destination), BigInt(account), amount, quote.gas, 1n, 192n, 0n]
+  // send(uint256,address,uint256,uint64,bool,bytes), a value-only move with empty data.
+  const args = [BigInt(destination), BigInt(recipient), amount, quote.gas, 1n, 192n, 0n]
   return { from: account, to: outbox, value: hex(value), gasPrice: hex(quote.gasPrice),
     data: '0xf7f7c1c9' + args.map(word).join(''), chainId: hex(BigInt(source)) }
 }
@@ -58,8 +67,10 @@ export async function estimateDestinationFee(wallet: WalletProvider) {
 }
 
 export async function sendTransfer(wallet: WalletProvider, source: string, destination: string, account: string,
-  amount: bigint, outbox: string) {
+  amount: bigint, outbox: string, recipientInput = '') {
   if (source === destination || !firstAccount([account]) || amount <= 0n) throw new Error('Invalid transfer.')
+  const recipient = transferRecipient(recipientInput, account)
+  if (!recipient) throw new Error('Enter a valid, non-zero recipient address.')
   async function checkWallet() {
     const [chain, accounts] = await Promise.all([
       wallet.request({ method: 'eth_chainId' }), wallet.request({ method: 'eth_accounts' }),
@@ -73,7 +84,7 @@ export async function sendTransfer(wallet: WalletProvider, source: string, desti
     estimateDestinationFee(wallet),
     wallet.request({ method: 'eth_getBalance', params: [account, 'latest'] }).then(quantity),
   ])
-  const tx = transferTransaction(source, destination, account, amount, outbox, quote)
+  const tx = transferTransaction(source, destination, account, recipient, amount, outbox, quote)
   const value = amount + quote.fee
   if (value > balance) throw new Error(insufficientTransferBalance)
   const sourceGas = quantity(await wallet.request({ method: 'eth_estimateGas', params: [tx] }))
@@ -121,7 +132,9 @@ function selectSource(chain: string) {
 }
 
 const shardOptions = shards.map(({ chainId, name }) => ({ value: chainId, label: name }))
-const form = reactive({ destination: null as string | null, amount: '' })
+const form = reactive({ destination: null as string | null, recipient: '', amount: '' })
+const recipient = computed(() => transferRecipient(form.recipient, walletState.account))
+const invalidRecipient = computed(() => !!form.recipient.trim() && !recipient.value)
 const destinations = computed(() => shardOptions.map(option => ({ ...option, disabled: option.value === source.value })))
 watch(source, chain => {
   if (form.destination === chain) form.destination = null
@@ -187,14 +200,16 @@ const route = computed(() => {
     return { source: shard.chainId, explorerUrl: shard.explorerUrl, destination: form.destination }
   }
 })
-const draft = computed(() => route.value && units.value ? { ...route.value, amount: units.value } : undefined)
+const draft = computed(() => route.value && units.value && recipient.value
+  ? { ...route.value, amount: units.value, recipient: recipient.value } : undefined)
 const estimateSourceFee = computed(() => {
   const transfer = route.value
   const account = walletState.account
+  const to = recipient.value
   const quote = fee.value
-  if (!transfer || !account || !quote || !xShardOutboxAddress) return
+  if (!transfer || !account || !to || !quote || !xShardOutboxAddress) return
   return async (amount: bigint, signal: AbortSignal) => {
-    const tx = transferTransaction(transfer.source, transfer.destination, account, amount, xShardOutboxAddress, quote)
+    const tx = transferTransaction(transfer.source, transfer.destination, account, to, amount, xShardOutboxAddress, quote)
     const gas = await shardQuantity(transfer.source, 'eth_estimateGas', [tx], signal)
     return gas * quote.gasPrice
   }
@@ -267,11 +282,11 @@ async function submit() {
   const transfer = draft.value
   const remember = history.value?.remember
   if (!transfer || !xShardOutboxAddress || !canSend.value) return
-  const { source, explorerUrl, destination, amount } = transfer
+  const { source, explorerUrl, destination, amount, recipient } = transfer
   const sender = walletState.account
   walletState.action = 'send'
   try {
-    const hash = await sendTransfer(transferWallet, source, destination, sender, amount, xShardOutboxAddress)
+    const hash = await sendTransfer(transferWallet, source, destination, sender, amount, xShardOutboxAddress, recipient)
     notification.success({
       title: 'Transaction submitted',
       content: 'The transfer was submitted on shard ' + source + ' and is awaiting confirmation.',
@@ -282,7 +297,7 @@ async function submit() {
     })
     remember?.({
       source, destination, hash: hash.toLowerCase(), amount: amount.toString(),
-      from: sender.toLowerCase(), to: sender.toLowerCase(), timestamp: Math.floor(Date.now() / 1000),
+      from: sender.toLowerCase(), to: recipient.toLowerCase(), timestamp: Math.floor(Date.now() / 1000),
     })
     form.amount = ''
     refreshBalance()
@@ -316,6 +331,14 @@ async function submit() {
               :options="destinations" :disabled="busy" to=".app-shell" />
           </div>
         </NConfigProvider>
+        <div class="field recipient-section">
+          <label for="transfer-recipient">Recipient</label>
+          <input id="transfer-recipient" v-model="form.recipient" class="recipient-input mono" type="text"
+            :placeholder="walletState.account || 'Your connected wallet address'" :title="recipient || undefined"
+            autocomplete="off" autocapitalize="off" :spellcheck="false" :disabled="busy" :aria-invalid="invalidRecipient"
+            :aria-describedby="invalidRecipient ? 'recipient-error' : undefined">
+          <small v-if="invalidRecipient" id="recipient-error" class="amount-error" role="status">Enter a valid, non-zero recipient address.</small>
+        </div>
         <div class="field amount-section">
           <div class="amount-heading">
             <label for="transfer-amount">Amount</label>
@@ -333,9 +356,6 @@ async function submit() {
           </small>
         </div>
         <dl class="transfer-summary">
-          <div v-if="walletState.account">
-            <dt>Recipient</dt><dd class="mono" :title="walletState.account">{{ shortHash(walletState.account) }}</dd>
-          </div>
           <div v-if="draft && walletState.account">
             <dt>Estimated source gas fee</dt>
             <dd>{{ sourceFee != null ? qkcAmount(sourceFee, 'short') : sourceFee === undefined ? 'Estimating…' : 'Unavailable' }}</dd>
@@ -392,6 +412,9 @@ async function submit() {
 .balance strong { color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
 .amount-field { display: flex; align-items: center; gap: 12px; min-height: 78px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--tint); }
 .amount-field strong { display: inline-flex; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--pill-radius); background: var(--surface); color: var(--accent); font-size: 12px; }
+.recipient-input { width: 100%; min-width: 0; min-height: 48px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--tint); font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: normal; }
+.recipient-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--selected); }
+.recipient-input[aria-invalid="true"] { border-color: color-mix(in srgb, var(--text) 35%, #d35460); }
 .max-amount { justify-self: end; min-height: 24px; padding: 2px 8px; border: 0; border-radius: var(--pill-radius); background: var(--selected); color: var(--accent); font: inherit; font-size: 12px; }
 .max-amount:disabled { cursor: not-allowed; opacity: .55; }
 input { width: 0; flex: 1; padding: 0; border: 0; outline: none; color: var(--text); background: transparent; font: inherit; font-size: clamp(25px, 6cqi, 34px); line-height: 1.2; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }

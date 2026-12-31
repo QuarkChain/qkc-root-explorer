@@ -25,6 +25,10 @@ The browser calls `/rpc`. The build includes the selected network name, shard li
 
 Cross-shard transfers use the MetaMask provider injected at `window.ethereum`. The page reads the current account and chain without prompting. If no account is available, select **Connect MetaMask** to connect. The default source is the wallet's active shard if configured. Otherwise the page requests a switch to the first shard once connected. Selecting **From** requests a switch to that shard. Selecting **To** only sets the destination.
 
+**Recipient** shows the connected wallet address as a placeholder. Leave it blank to send to yourself on the destination shard, or enter another valid, non-zero address. Fee estimates, Max, and transfer history use the resolved recipient address.
+
+History labels transfers as **IN**, **OUT**, or **SELF** relative to the connected wallet, and links the counterparty address to its shard explorer: the source shard for incoming transfers and destination shard for outgoing transfers. Self transfers hide the address in the list. Open a transfer to view **From** and **To** with their shard names, copy the full addresses, or open them in their respective shard explorers.
+
 If MetaMask returns `4902` (unknown chain), **Add network** offers to register the shard's public RPC URL. A canceled switch leaves **Switch network** available for retry. Only **Send** submits a transaction, after checking the source chain and account again.
 
 Only after MetaMask confirms that it added the shard does the app disconnect this site with `wallet_revokePermissions` and call `eth_requestAccounts` once. If you cancel reconnection, **Connect MetaMask** lets you retry. After reconnecting, the app checks the account and switches to the selected source if needed. Existing networks, failed additions and authorization errors (`4100`) do not trigger reconnection.

@@ -60,6 +60,9 @@ button:disabled {
   --tint: color-mix(in srgb, var(--accent) 5%, var(--surface));
   --selected: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --focus-ring: color-mix(in srgb, var(--accent) 75%, var(--surface));
+  --transfer-incoming: #147d58;
+  --transfer-outgoing: #a65316;
+  --transfer-self: #345db2;
   --card-radius: 14px;
   --pill-radius: 999px;
   min-height: 100vh;
@@ -76,6 +79,9 @@ button:disabled {
   --surface: #20242c;
   --ink: #f5f5f5;
   --accent: #92befa;
+  --transfer-incoming: #66d4a4;
+  --transfer-outgoing: #ffb477;
+  --transfer-self: #91b8ff;
   color-scheme: dark;
 }
 

@@ -482,7 +482,7 @@ const PARALLEL_REQUESTS = 4
 
 export function transferStatus(row: TransferRow): string {
   if (row.sourceFailed) return 'Source transaction failed'
-  if (row.updateError && !row.message) return 'Status unavailable'
+  if (row.updateError && (!row.message || row.destination)) return 'Status unavailable'
   if (row.checking) return 'Checking confirmations'
   if (!row.message) return 'Waiting for source shard'
   if (!row.root) return 'Waiting for root chain'
@@ -620,15 +620,39 @@ export function useTransferHistory(account: Ref<string>, network: string, chains
       for (const event of shard.messages) acceptEvent(event)
     }
 
-    function reconcileReorg(chain: string, scan: ShardHistory) {
+    async function reconcileScan(chain: string, scan: ShardHistory) {
+      const previous = history.get(chain)?.tip
+      const newlyScanned = (height: bigint) => height <= scan.tip.height && (!previous || height > previous.height)
       const canonicalEvents = new Set(scan.messages.map(messageKey))
+      const headers = new Map<bigint, ReturnType<typeof header>>()
       for (const row of [...records.values()]) {
-        if (row.destination?.successful) continue
-        if (row.transfer.source === chain &&
-            (row.sourceFailed || (row.message && !canonicalEvents.has(messageKey(row.message))))) {
+        if (signal.aborted) return
+        if (records.get(row.id) !== row) continue
+        if (row.transfer.source === chain) {
+          const missing = row.message && (scan.reorganized || newlyScanned(row.message.origin.height)) &&
+            !canonicalEvents.has(messageKey(row.message))
+          if (!missing && !(scan.reorganized && row.sourceFailed)) continue
           remove(row.id)
           if (row.id === transactionKey(row.transfer)) commit({ id: row.id, transfer: row.transfer })
         } else if (row.transfer.destination === chain && row.message) {
+          // Receipt polling can see a block before the history scan covers its height.
+          const block = row.destination?.block
+          const needsVerification = block && (row.updateError || newlyScanned(block.height))
+          if (!scan.reorganized && !needsVerification) continue
+          if (block && block.height <= scan.tip.height) {
+            const canonical = block.height === scan.tip.height ? scan.tip
+              : await shareRead(headers, block.height, () => header(chain, block.height, signal).catch(() => null))
+            if (signal.aborted || records.get(row.id) !== row) continue
+            // Retry only this receipt on the next scan. Other events on this shard are still usable.
+            if (!canonical) {
+              if (!row.updateError) commit({ ...row, updateError: true })
+              continue
+            }
+            if (canonical.hash === block.hash) {
+              if (row.updateError) commit({ ...row, updateError: false })
+              continue
+            }
+          }
           checkedAt.delete(row.id)
           // Replacing the row also invalidates any receipt read that started on the old fork.
           if (row.destination) commit({ ...row, destination: undefined, updateError: false })
@@ -685,7 +709,8 @@ export function useTransferHistory(account: Ref<string>, network: string, chains
           if (result?.status === 'rejected') throw result.reason
           const receipt = result ? result.value : row.root ? await destinationReceipt(event, signal) : null
           if (!current()) return
-          if (receipt && knownRoot) {
+          // A replaced root can leave the original deposit without a receipt indefinitely.
+          if (knownRoot) {
             const block = await roots.block(knownRoot.height.toString(), signal)
             if (!current()) return
             if (!block) throw new Error('Root block temporarily unavailable')
@@ -735,7 +760,8 @@ export function useTransferHistory(account: Ref<string>, network: string, chains
         try {
           const scan = await scanShardHistory(chain, address, contract, since, history.get(chain), signal)
           if (signal.aborted) return
-          if (scan.reorganized) reconcileReorg(chain, scan)
+          await reconcileScan(chain, scan)
+          if (signal.aborted) return
           let discovered = false
           for (const event of scan.messages) {
             if (acceptEvent(event)) discovered = true
@@ -771,9 +797,11 @@ export function useTransferHistory(account: Ref<string>, network: string, chains
 <script setup lang="ts">
 import { nextTick, toRef, useTemplateRef } from 'vue'
 import { getConfig } from '../config.ts'
-import { age, qkcAmount, timestamp } from '../lib/format.ts'
+import { age, qkcAmount, shortHash, timestamp } from '../lib/format.ts'
+import { shardAddressUrl, transferPerspective } from '../lib/transfer-display.ts'
 import Icon from './Icon.vue'
 import TransferDetails from './TransferDetails.vue'
+import TransferDirection from './TransferDirection.vue'
 
 const props = defineProps<{ account: string; walletChecking: boolean }>()
 const { network, shards, xShardOutboxAddress } = getConfig()
@@ -788,11 +816,15 @@ const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const historyOpened = ref(false)
 const selectedId = ref('')
 const selected = computed(() => rows.value.find(row => row.id === selectedId.value))
+const displayedRows = computed(() => rows.value.map(row => {
+  const perspective = transferPerspective(row.transfer, props.account)
+  return { row, perspective, addressUrl: shardAddressUrl(shards, perspective.counterpartyChain, perspective.counterparty) }
+}))
 const initialLoading = computed(() => props.walletChecking || loading.value)
 const failed = (row: TransferRow) => row.sourceFailed || row.destination?.successful === false
-const tone = (row: TransferRow) => failed(row) ? 'failed' : row.destination?.successful ? 'done' : 'waiting'
-const statusIcon = (row: TransferRow) => failed(row) ? 'close'
-  : row.destination?.successful ? 'check' : row.updateError ? 'info' : 'clock'
+const tone = (row: TransferRow) => row.updateError ? 'waiting' : failed(row) ? 'failed' : row.destination?.successful ? 'done' : 'waiting'
+const statusIcon = (row: TransferRow) => row.updateError ? 'info' : failed(row) ? 'close'
+  : row.destination?.successful ? 'check' : 'clock'
 
 function openHistory() {
   if (dialog.value && !dialog.value.open) {
@@ -856,7 +888,7 @@ watch(selected, row => {
       </form>
     </header>
 
-    <TransferDetails v-if="selected" :row="selected" :status="transferStatus(selected)" />
+    <TransferDetails v-if="selected" :row="selected" :account="account" :status="transferStatus(selected)" />
 
     <div v-else class="history-body">
       <div v-if="initialLoading && !rows.length" class="history-loading" role="status">
@@ -874,11 +906,14 @@ watch(selected, row => {
         Some shards could not be checked. Retrying automatically.
       </p>
       <ul v-if="rows.length" class="transfer-list">
-        <li v-for="row in rows" :key="row.id">
+        <li v-for="{ row, perspective, addressUrl } in displayedRows" :key="row.id">
           <button type="button" class="transfer-row" :data-transfer-id="row.id" @click="openDetails(row.id)">
             <span class="row-route">
+              <span class="row-heading">
+                <TransferDirection :direction="perspective.direction">{{ perspective.label }}</TransferDirection>
+                <span class="row-age" :title="timestamp(String(row.transfer.timestamp))">{{ age(String(row.transfer.timestamp)) }}</span>
+              </span>
               <strong><span>{{ row.transfer.source }}</span><Icon name="arrow" /><span>{{ row.transfer.destination }}</span></strong>
-              <span class="row-age" :title="timestamp(String(row.transfer.timestamp))">{{ age(String(row.transfer.timestamp)) }}</span>
             </span>
             <span class="row-amount">
               <strong>{{ qkcAmount(row.transfer.amount).replace(/ QKC$/, '') }}</strong>
@@ -889,6 +924,13 @@ watch(selected, row => {
               <span class="sr-only">{{ transferStatus(row) }}</span>
             </span>
           </button>
+          <div v-if="perspective.direction !== 'self'" class="row-counterparty">
+            <span>{{ perspective.counterpartyLabel }}</span>
+            <a v-if="addressUrl" class="mono" :href="addressUrl" :title="perspective.counterparty" target="_blank" rel="noopener noreferrer">
+              {{ shortHash(perspective.counterparty, 5) }}<Icon name="external" />
+            </a>
+            <span v-else class="mono" :title="perspective.counterparty">{{ shortHash(perspective.counterparty, 5) }}</span>
+          </div>
         </li>
       </ul>
     </div>
@@ -989,8 +1031,8 @@ watch(selected, row => {
   gap: 12px;
   align-items: center;
   width: 100%;
-  min-height: 62px;
-  padding: 9px 8px;
+  min-height: 64px;
+  padding: 12px 8px 4px;
   border: 0;
   border-radius: 10px;
   color: var(--text);
@@ -998,10 +1040,15 @@ watch(selected, row => {
   text-align: start;
 }
 .transfer-row:hover { background: var(--tint); }
+.transfer-row:only-child { padding-bottom: 12px; }
 .transfer-row:focus-visible { outline-offset: -3px; }
 .row-icon { height: 30px; border-radius: 50%; }
 .row-icon .icon { width: 15px; height: 15px; }
 .row-route { display: grid; min-width: 0; gap: 4px; }
+.row-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.row-counterparty { display: flex; flex-wrap: wrap; gap: 2px 5px; padding: 0 8px 12px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.row-counterparty a { display: inline-flex; align-items: center; gap: 3px; }
+.row-counterparty .icon { width: 12px; height: 12px; }
 .row-route strong { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
 .row-route .icon { width: 12px; height: 12px; color: var(--muted); }
 .row-age, .row-unit { color: var(--muted); font-size: 11px; }
@@ -1015,5 +1062,6 @@ watch(selected, row => {
   .row-icon { height: 28px; }
   .sheet-header { padding-block: 14px; }
   .row-route strong { gap: 3px; font-size: 12px; }
+  .row-counterparty { padding-inline: 4px; }
 }
 </style>

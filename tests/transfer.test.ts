@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { Interface } from 'ethers'
 import type { WalletProvider } from '../src/composables/transfer-wallet.ts'
 import { loadVueModule } from './load-vue.ts'
 import { parseConfig } from '../src/config.ts'
 import testnetConfig from '../config/testnet-config.json' with { type: 'json' }
 
-const { estimateDestinationFee, qkcUnits, sendTransfer, shardBalance, shardGasPrice } =
+const { estimateDestinationFee, qkcUnits, sendTransfer, shardBalance, shardGasPrice, transferRecipient } =
   await loadVueModule('/src/views/TransferView.vue') as typeof import('../src/views/TransferView.vue')
 
 const sender = '0x' + '11'.repeat(20)
@@ -23,6 +24,67 @@ test('parses native QKC amounts down to one base unit', () => {
   assert.equal(qkcUnits('1.123456789123456789'), 1123456789123456789n)
   for (const value of ['0', '-1', '1e2', '0.0000000000000000001', '9'.repeat(80)]) {
     assert.equal(qkcUnits(value), null)
+  }
+})
+
+test('resolves an empty recipient to the current wallet and validates explicit addresses', () => {
+  const recipient = '0x' + '22'.repeat(20)
+  assert.equal(transferRecipient('', sender), sender)
+  assert.equal(transferRecipient('   ', recipient), recipient)
+  assert.equal(transferRecipient(' ' + recipient + ' ', sender), recipient)
+  assert.equal(transferRecipient(recipient.slice(2), sender), recipient)
+  assert.equal(transferRecipient('XE65GB6LDNXYOFTX0NSV3FUWKOWIXAMJK36', sender), '0x8ba1f109551bD432803012645Ac136ddd64DBA72')
+  assert.equal(transferRecipient('', ''), null)
+  for (const address of ['0x1234', 'alice.eth', '0x' + '00'.repeat(20), '00'.repeat(20),
+    'XE54' + 'Z'.repeat(31), // A valid ICAP checksum can still encode more than 20 bytes.
+    '0x52908400098527886E0F7030069857D2E4169Ee7']) {
+    assert.equal(transferRecipient(address, sender), null)
+  }
+})
+
+test('uses the resolved recipient in gas estimation and sending while keeping the sender and outbox', async () => {
+  const abi = new Interface(['function send(uint256 dstShard,address to,uint256 value,uint64 gasLimit,bool isMove,bytes data) payable'])
+  const recipient = '0x' + '22'.repeat(20)
+  for (const [input, expectedRecipient] of [
+    ['', sender], ['   ', sender], [' ' + recipient + ' ', recipient],
+    [recipient.slice(2), recipient],
+    ['XE65GB6LDNXYOFTX0NSV3FUWKOWIXAMJK36', '0x8ba1f109551bD432803012645Ac136ddd64DBA72'],
+  ]) {
+    let estimated: unknown
+    let sent = false
+    const wallet = mockWallet(async ({ method, params }) => {
+      switch (method) {
+        case 'eth_accounts': return [sender]
+        case 'eth_chainId': return '0x1adb1'
+        case 'eth_gasPrice': return '0x1'
+        case 'eth_getBalance': return '0x100000'
+        case 'eth_estimateGas': {
+          const tx = params?.[0] as { from: string; to: string; data: string }
+          assert.equal(tx.from, sender)
+          assert.equal(tx.to, outbox)
+          const args = abi.decodeFunctionData('send', tx.data)
+          assert.equal(args.to, expectedRecipient)
+          assert.equal(args.dstShard, BigInt(destination))
+          assert.equal(args.value, 1000n)
+          estimated = tx
+          return '0xfde8'
+        }
+        case 'eth_sendTransaction':
+          assert.deepEqual(params, [estimated])
+          sent = true
+          return hash
+        default: throw new Error(method)
+      }
+    })
+    assert.equal(await sendTransfer(wallet, source, destination, sender, 1000n, outbox, input), hash)
+    assert.equal(sent, true)
+  }
+})
+
+test('rejects an invalid explicit recipient before making any wallet requests', async () => {
+  const wallet = mockWallet(async ({ method }) => { throw new Error('Unexpected method ' + method) })
+  for (const recipient of ['invalid', '0x1234', '0x' + '00'.repeat(20), 'XE54' + 'Z'.repeat(31)]) {
+    await assert.rejects(sendTransfer(wallet, source, destination, sender, 1n, outbox, recipient), /recipient address/)
   }
 })
 

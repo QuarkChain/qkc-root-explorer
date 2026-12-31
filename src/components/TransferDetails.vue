@@ -1,12 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { getConfig } from '../config.ts'
 import { qkcAmount } from '../lib/format.ts'
+import { shardAddressUrl, transferPerspective } from '../lib/transfer-display.ts'
 import type { TransferRow } from './TransferHistory.vue'
 import Icon from './Icon.vue'
+import TransferDirection from './TransferDirection.vue'
 
-const props = defineProps<{ row: TransferRow; status: string }>()
+const props = defineProps<{ row: TransferRow; status: string; account: string }>()
 const { shards } = getConfig()
+const perspective = computed(() => transferPerspective(props.row.transfer, props.account))
+const parties = computed(() => [
+  { label: 'From', chain: props.row.transfer.source, address: props.row.transfer.from, url: shardAddressUrl(shards, props.row.transfer.source, props.row.transfer.from) },
+  { label: 'To', chain: props.row.transfer.destination, address: props.row.transfer.to, url: shardAddressUrl(shards, props.row.transfer.destination, props.row.transfer.to) },
+])
+const copyResult = ref<{ label: string; copied: boolean }>()
+async function copyAddress(label: string, address: string) {
+  try {
+    await navigator.clipboard.writeText(address)
+    copyResult.value = { label, copied: true }
+  } catch {
+    copyResult.value = { label, copied: false }
+  }
+}
 const findShard = (chain: string) => shards.find(shard => shard.chainId === chain)
 const shardName = (chain: string) => findShard(chain)?.name ?? 'Shard ' + chain
 const txUrl = (chain: string, hash: string) => {
@@ -33,7 +49,8 @@ interface TransferStep {
 
 const steps = computed<TransferStep[]>(() => {
   const { row } = props
-  const { transfer, message, root, destination } = row
+  const { transfer, message, root } = row
+  const destination = row.updateError ? undefined : row.destination
   const source = txUrl(transfer.source, transfer.hash)
   const target = message && destination ? txUrl(transfer.destination, message.depositHash) : undefined
   return [
@@ -54,7 +71,8 @@ const steps = computed<TransferStep[]>(() => {
       title: 'Destination shard', chain: shardName(transfer.destination),
       state: destination ? destination.successful ? 'done' : 'failed' : root ? 'current' : 'pending',
       external: target, link: 'View destination transaction',
-      detail: destination?.successful === false ? 'The destination deposit failed.' : undefined,
+      detail: row.updateError && row.destination ? 'Rechecking the destination block…'
+        : destination?.successful === false ? 'The destination deposit failed.' : undefined,
     },
   ]
 })
@@ -63,9 +81,22 @@ const steps = computed<TransferStep[]>(() => {
 <template>
   <div class="progress-body">
     <div class="progress-summary">
+      <div class="progress-direction"><TransferDirection :direction="perspective.direction">{{ perspective.label }}</TransferDirection></div>
       <strong>{{ qkcAmount(row.transfer.amount) }}</strong>
-      <p>{{ shardName(row.transfer.source) }} → {{ shardName(row.transfer.destination) }}</p>
     </div>
+    <dl class="transfer-parties">
+      <div v-for="party in parties" :key="party.label">
+        <dt>{{ party.label }} · {{ shardName(party.chain) }}<span v-if="party.address.toLowerCase() === account.toLowerCase()"> (You)</span></dt>
+        <dd>
+          <a v-if="party.url" class="mono party-address" :href="party.url" target="_blank" rel="noopener noreferrer">{{ party.address }} <Icon name="external" /></a>
+          <span v-else class="mono party-address">{{ party.address }}</span>
+          <button type="button" class="copy-address" :aria-label="'Copy ' + party.label.toLowerCase() + ' address'"
+            @click="copyAddress(party.label, party.address)">{{ copyResult?.label === party.label && copyResult.copied ? 'Copied' : 'Copy' }}</button>
+        </dd>
+      </div>
+    </dl>
+    <p v-if="copyResult && !copyResult.copied" class="copy-error" role="status">Could not copy. Select the address to copy it manually.</p>
+    <span class="sr-only" role="status">{{ copyResult?.copied ? copyResult.label + ' address copied.' : '' }}</span>
     <span class="sr-only" aria-live="polite">{{ status }}</span>
     <ol class="transfer-steps">
       <li v-for="step in steps" :key="step.title" :data-state="step.state" :aria-current="step.state === 'current' ? 'step' : undefined">
@@ -93,8 +124,16 @@ const steps = computed<TransferStep[]>(() => {
 <style scoped>
 .progress-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px var(--sheet-inset) 20px; }
 .progress-summary { padding: 2px 3px 16px; border-bottom: 1px solid var(--hairline); }
+.progress-direction { margin-bottom: 8px; }
 .progress-summary strong { font-size: 24px; color: var(--text); letter-spacing: -.03em; overflow-wrap: anywhere; }
-.progress-summary p { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+.transfer-parties { display: grid; gap: 12px; margin: 0; padding: 16px 3px; border-bottom: 1px solid var(--hairline); }
+.transfer-parties dt { margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+.transfer-parties dd { display: flex; align-items: start; gap: 8px; margin: 0; }
+.party-address { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 20px; user-select: text; }
+.party-address .icon { width: 12px; height: 12px; vertical-align: -1px; }
+.copy-address { flex: none; min-height: 28px; margin-top: -4px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--pill-radius); background: var(--surface); color: var(--accent); font-size: 11px; line-height: 20px; }
+.copy-address:hover { background: var(--tint); }
+.copy-error { margin: 8px 3px 0; color: var(--muted); font-size: 12px; }
 .transfer-steps { margin: 0; list-style: none; padding: 16px 3px 0; }
 .transfer-steps li { position: relative; display: grid; grid-template-columns: 29px minmax(0, 1fr); gap: 12px; min-height: 51px; padding-bottom: 12px; }
 .transfer-steps li:last-child { min-height: 0; padding-bottom: 0; }
