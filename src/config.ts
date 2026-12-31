@@ -17,6 +17,7 @@ interface ShardConfig {
 
 interface NetworkConfig {
   name: string
+  publicRootRpcUrl?: string
   xShardOutboxAddress?: string
   shards: ShardConfig[]
 }
@@ -103,8 +104,16 @@ function parseShards(value: unknown): ShardConfig[] {
     .sort((first, second) => first.sortOrder - second.sortOrder)
 }
 
+function publicRpcUrl(value: unknown, label: string) {
+  const url = new URL(asText(value, label))
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error(label + ' must be an HTTP(S) URL without credentials, query or fragment')
+  }
+  return url.href
+}
+
 export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: string } {
-  const { name, shards, rootRpcUpstream, shardRpcUpstreams, xShardOutboxAddress } = asObject(value)
+  const { name, shards, publicRootRpcUrl, rootRpcUpstream = publicRootRpcUrl, shardRpcUpstreams, xShardOutboxAddress } = asObject(value)
   if (typeof name !== 'string' || typeof rootRpcUpstream !== 'string') {
     throw new Error('The network name and RPC upstream must be strings')
   }
@@ -117,11 +126,13 @@ export function parseConfig(value: unknown): NetworkConfig & { rootRpcUpstream: 
   const configuredShards = parseShards(shards).map(shard => {
     const upstream = upstreams[shard.chainId]
     if (upstream === undefined) return shard
-    const rpcUrl = new URL(asText(upstream, 'shard RPC URL'))
-    if (!['http:', 'https:'].includes(rpcUrl.protocol) || rpcUrl.username || rpcUrl.password || rpcUrl.search || rpcUrl.hash) {
-      throw new Error('Shard RPC URL must be an HTTP(S) URL without credentials, query or fragment')
-    }
-    return { ...shard, rpcUrl: rpcUrl.href }
+    return { ...shard, rpcUrl: publicRpcUrl(upstream, 'Shard RPC URL') }
   })
-  return { name: name.trim(), xShardOutboxAddress, rootRpcUpstream: rootRpcUpstream.trim(), shards: configuredShards }
+  if (publicRootRpcUrl !== undefined && configuredShards.some(shard => !shard.rpcUrl)) {
+    throw new Error('Direct requests require a public RPC URL for every enabled shard')
+  }
+  return {
+    name: name.trim(), xShardOutboxAddress, rootRpcUpstream: rootRpcUpstream.trim(), shards: configuredShards,
+    publicRootRpcUrl: publicRootRpcUrl === undefined ? undefined : publicRpcUrl(publicRootRpcUrl, 'Root RPC URL'),
+  }
 }

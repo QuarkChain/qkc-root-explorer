@@ -1,7 +1,7 @@
 {
   "name": "QuarkChain Testnet",
   "xShardOutboxAddress": "0x000000000000000000000000000000514b430100",
-  "rootRpcUpstream": "https://rpc.testnet.quarkchain.io/",
+  "publicRootRpcUrl": "https://rpc.testnet.quarkchain.io/",
   "shardRpcUpstreams": {
     "110001": "https://rpc.testnet.quarkchain.io/shard/0",
     "110002": "https://rpc.testnet.quarkchain.io/shard/1",

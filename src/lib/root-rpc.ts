@@ -1,3 +1,5 @@
+import { endpoints } from './endpoints.ts'
+
 // Keep JSON-RPC quantities as hex strings to preserve integer precision.
 export interface RootHeader {
   version: string
@@ -352,4 +354,4 @@ export class RootRpc {
   }
 }
 
-export const rootRpc = new RootRpc('/rpc')
+export const rootRpc = new RootRpc(endpoints.root)

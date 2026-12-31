@@ -1,5 +1,6 @@
 <script lang="ts">
 import { fetchShardJson } from '../lib/shard-json.ts'
+import { endpoints } from '../lib/endpoints.ts'
 import { formatUnits, getAddress, isHexString, ZeroAddress } from 'ethers'
 import { getConfig } from '../config.ts'
 import { firstAccount, useTransferWallet, walletErrorCode, type WalletProvider } from '../composables/transfer-wallet.ts'
@@ -21,7 +22,7 @@ export function transferRecipient(text: string, account: string): string | null 
 }
 
 async function shardQuantity(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<bigint> {
-  const { result, error } = await fetchShardJson('/shards/' + chain + '/rpc', signal, {
+  const { result, error } = await fetchShardJson(endpoints.shard(chain), signal, {
     jsonrpc: '2.0', id: 1, method, params,
   })
   if (typeof result !== 'string' || !/^0x[0-9a-f]+$/i.test(result)) {

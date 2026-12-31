@@ -4,14 +4,14 @@ import testnetConfig from './config/testnet-config.json'
 import mainnetConfig from './config/mainnet-config.json'
 import { parseConfig } from './src/config.ts'
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), 'EXPLORER_NETWORK')
   const network = env.EXPLORER_NETWORK ?? 'testnet'
   if (network !== 'testnet' && network !== 'mainnet') {
     throw new Error('EXPLORER_NETWORK must be testnet or mainnet')
   }
 
-  const { name, shards, rootRpcUpstream, xShardOutboxAddress } = parseConfig(network === 'mainnet' ? mainnetConfig : testnetConfig)
+  const { name, shards, rootRpcUpstream, publicRootRpcUrl, xShardOutboxAddress } = parseConfig(network === 'mainnet' ? mainnetConfig : testnetConfig)
   const displayName = name || (network === 'mainnet' ? 'QKC Mainnet' : 'QKC Testnet')
 
   const proxy: Record<string, ProxyOptions> = rootRpcUpstream ? {
@@ -39,7 +39,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [vue()],
     define: {
-      __EXPLORER_CONFIG__: JSON.stringify({ network, name: displayName, shards, xShardOutboxAddress }),
+      __EXPLORER_BUILD__: JSON.stringify(command === 'build'),
+      __EXPLORER_CONFIG__: JSON.stringify({ network, name: displayName, shards, publicRootRpcUrl, xShardOutboxAddress }),
     },
     server: {
       proxy,

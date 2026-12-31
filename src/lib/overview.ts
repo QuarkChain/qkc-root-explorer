@@ -1,4 +1,5 @@
 import { fetchShardJson } from './shard-json.ts'
+import { endpoints } from './endpoints.ts'
 import { decodeChainId, isHash } from './root-rpc.ts'
 import { integer, timestamp } from './format.ts'
 
@@ -28,9 +29,9 @@ export function interval(time: string, parent?: string) {
   return (BigInt(time) - BigInt(parent)) + ' sec'
 }
 
-async function shardHead(path: string, chain: string, signal: AbortSignal) {
+async function shardHead(chain: string, signal: AbortSignal) {
   const header = async (method: string, selector: string) => {
-    const { result } = await fetchShardJson(path + '/rpc', signal, { jsonrpc: '2.0', id: 1, method, params: [selector] })
+    const { result } = await fetchShardJson(endpoints.shard(chain), signal, { jsonrpc: '2.0', id: 1, method, params: [selector] })
     if (!result || decodeChainId(result.extraData) !== chain || !isHash(result.mixHash) ||
         !/^0x[0-9a-f]{40}$/i.test(result.miner)) throw new Error('Invalid shard header')
     return result
@@ -50,10 +51,9 @@ async function shardHead(path: string, chain: string, signal: AbortSignal) {
 
 export async function shardStats(chain: string, signal: AbortSignal) {
   signal = AbortSignal.any([signal, AbortSignal.timeout(13500)])
-  const path = '/shards/' + chain
   const [head, pending] = await Promise.all([
-    shardHead(path, chain, signal).catch(() => null),
-    fetchShardJson(path + '/pending', signal).then(page => String(page.items.length) + (page.next_page_params ? '+' : '')).catch(() => '—'),
+    shardHead(chain, signal).catch(() => null),
+    fetchShardJson(endpoints.pending(chain), signal).then(page => String(page.items.length) + (page.next_page_params ? '+' : '')).catch(() => '—'),
   ])
   return { head, pending }
 }

@@ -11,7 +11,12 @@ const shardsOpen = ref(true)
 const sidebarOpen = ref(false)
 const sidebar = ref<HTMLElement | null>(null)
 const menuButton = ref<HTMLButtonElement | null>(null)
-const dark = ref(localStorage.getItem('explorer-theme') === 'dark')
+const dark = ref(false)
+try {
+  dark.value = localStorage.getItem('explorer-theme') === 'dark'
+} catch {
+  // Storage may be blocked even when the rest of the page can load.
+}
 
 async function openSidebar() {
   sidebarOpen.value = true
@@ -27,7 +32,11 @@ function closeSidebar() {
 
 function toggleTheme() {
   dark.value = !dark.value
-  localStorage.setItem('explorer-theme', dark.value ? 'dark' : 'light')
+  try {
+    localStorage.setItem('explorer-theme', dark.value ? 'dark' : 'light')
+  } catch {
+    // Keep the selected theme for this page when persistence is unavailable.
+  }
 }
 </script>
 

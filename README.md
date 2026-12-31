@@ -19,9 +19,9 @@ The [environment template](.env.example) selects `testnet` by default. To switch
 - [`config/testnet-config.json`](config/testnet-config.json) configures the testnet root node and eight shard explorers (110001–110008).
 - [`config/mainnet-config.json`](config/mainnet-config.json) starts with a blank name and upstream and an empty shard list. It builds with those defaults.
 
-Each file contains the network display `name`, its `rootRpcUpstream` for Vite dev and preview, and the list of `shards`. A shard has a decimal `chainId` string, a `name`, and its Blockscout `explorerUrl`. Optional `enabled` and `sortOrder` fields control visibility and ordering.
+Each file contains the network display `name`, the root RPC configuration and the list of `shards`. A shard has a decimal `chainId` string, a `name`, and its Blockscout `explorerUrl`. Optional `enabled` and `sortOrder` fields control visibility and ordering.
 
-The browser calls `/rpc`. The build includes the selected network name, shard list, and public shard RPC URLs from `shardRpcUpstreams`. The root upstream address stays on the server.
+Setting `publicRootRpcUrl` enables direct requests in production builds. The browser uses that public URL, the configured `shardRpcUpstreams`, and the Blockscout pending API on each `explorerUrl`. Only use publicly accessible endpoints with CORS enabled. Vite development uses same-origin proxies. To use a reverse proxy in production too, omit `publicRootRpcUrl` and set `rootRpcUpstream` instead. That server-only value stays out of the browser bundle.
 
 Cross-shard transfers use the MetaMask provider injected at `window.ethereum`. The page reads the current account and chain without prompting. If no account is available, select **Connect MetaMask** to connect. The default source is the wallet's active shard if configured. Otherwise the page requests a switch to the first shard once connected. Selecting **From** requests a switch to that shard. Selecting **To** only sets the destination.
 
@@ -39,7 +39,27 @@ The overview refreshes every 15 seconds. Map each chain ID to its full RPC URL i
 
 ## Deployment
 
-Serve `dist/` with an SPA fallback to `index.html`. Proxy `/rpc` to the upstream for the selected network. This example uses Nginx.
+### Static hosting on S3 and CloudFront
+
+The default testnet build supports a static origin. Run `npm run build`, upload the contents of `dist/` (hashed assets first, then `index.html`) and invalidate the cached entry pages, including `/` and `/index.html`. CloudFront only needs to serve static files. RPC POST requests go directly to the public nodes.
+
+For deep links and reloads, associate a viewer-request CloudFront Function with the site's default behavior. This example rewrites Vue routes to the entry page and preserves asset paths.
+
+```js
+function handler(event) {
+  var request = event.request
+  if (/^\/(?:transfer\/?|blocks\/?|block\/[^/]+\/?)?$/.test(request.uri)) {
+    request.uri = '/index.html'
+  }
+  return request
+}
+```
+
+To verify the release, open the home page and reload `/transfer`. Check that root and shard JSON-RPC calls go to `rpc.testnet.quarkchain.io` and pending requests go to the shard explorers. Test without the Vite proxy by serving `dist/` with a static server.
+
+### Reverse proxy deployment
+
+For configurations without `publicRootRpcUrl`, serve `dist/` with an SPA fallback to `index.html` and proxy the API routes. This example uses Nginx.
 
 ```nginx
 # Repeat these two locations for each enabled shard, using its configured URLs.
@@ -49,7 +69,8 @@ location = /shards/110001/rpc {
     proxy_set_header Host $proxy_host;
 }
 location = /shards/110001/pending {
-    proxy_pass http://root-node.example:8101/api/v2/transactions?filter=pending;
+    proxy_pass https://explorer.testnet.quarkchain.io:8101/api/v2/transactions?filter=pending;
+    proxy_ssl_server_name on;
 }
 
 location / {

@@ -2,6 +2,7 @@
 import { computed, ref, shallowReactive, watch, type Ref } from 'vue'
 import { AbiCoder, encodeRlp, id, keccak256, toBeHex, zeroPadValue } from 'ethers'
 import { decodeChainId, isHash, rootRpc, type RootBlock, type RootRpc } from '../lib/root-rpc.ts'
+import { endpoints } from '../lib/endpoints.ts'
 
 const HISTORY_SECONDS = 3 * 24 * 60 * 60
 const LOG_RANGE = 16_384n
@@ -77,7 +78,7 @@ const hex = (height: bigint) => '0x' + height.toString(16)
 const rlpInteger = (value: bigint) => value === 0n ? '0x' : toBeHex(value)
 
 async function rpc(chain: string, method: string, params: unknown[], signal: AbortSignal): Promise<unknown> {
-  const response = await fetch('/shards/' + chain + '/rpc', {
+  const response = await fetch(endpoints.shard(chain), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
